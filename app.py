@@ -1,0 +1,293 @@
+"""Argus: local tracker for gym, nutrition and body scans.
+
+Run:  python app.py      then open http://localhost:8765
+No packages needed (Python 3.9+ standard library only).
+
+Claude drops JSON files into inbox/: Hevy workouts and routines, plus food,
+water and body entries you send in chat. The app imports that folder
+every time the page loads or refreshes (it refreshes itself every 30 s).
+"""
+import json
+import socket
+import sys
+from contextlib import contextmanager
+import sqlite3
+import webbrowser
+from datetime import date, datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+ROOT = Path(__file__).resolve().parent
+DB_PATH = ROOT / "data" / "training.db"
+INBOX = ROOT / "inbox"
+SEED = ROOT / "seed.json"
+PLAN = ROOT / "plan.json"
+PORT = 8765
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS workouts (
+  id TEXT PRIMARY KEY, title TEXT, routine_id TEXT,
+  start_time TEXT, end_time TEXT, local_date TEXT, description TEXT);
+CREATE TABLE IF NOT EXISTS sets (
+  workout_id TEXT, ex_index INTEGER, exercise TEXT, template_id TEXT,
+  set_index INTEGER, type TEXT, weight_kg REAL, reps INTEGER);
+CREATE TABLE IF NOT EXISTS routines (id TEXT PRIMARY KEY, title TEXT, json TEXT);
+CREATE TABLE IF NOT EXISTS food (
+  id INTEGER PRIMARY KEY, date TEXT, time TEXT, item TEXT, kcal REAL, protein REAL);
+CREATE TABLE IF NOT EXISTS water (id INTEGER PRIMARY KEY, date TEXT, time TEXT, ml INTEGER);
+CREATE TABLE IF NOT EXISTS body (
+  id INTEGER PRIMARY KEY, date TEXT, weight REAL, smm REAL, pbf REAL,
+  fat_mass REAL, vfa REAL, notes TEXT);
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
+"""
+
+TABLE_FIELDS = {
+    "food": ["date", "time", "item", "kcal", "protein"],
+    "water": ["date", "time", "ml"],
+    "body": ["date", "weight", "smm", "pbf", "fat_mass", "vfa", "notes"],
+}
+
+
+def migrate(conn):
+    """Bring an older database up to the current schema."""
+    if "description" not in [r[1] for r in conn.execute("PRAGMA table_info(workouts)")]:
+        conn.execute("ALTER TABLE workouts ADD COLUMN description TEXT")
+    # ext_id = id of an inbox entry, so re-importing a file never duplicates it
+    for table in TABLE_FIELDS:
+        cols = [r[1] for r in conn.execute(f"PRAGMA table_info({table})")]
+        if "ext_id" not in cols:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN ext_id TEXT")
+        conn.execute(f"CREATE UNIQUE INDEX IF NOT EXISTS {table}_ext ON {table}(ext_id)")
+
+
+@contextmanager
+def connect():
+    """One connection per use: commits on success, rolls back on error, always closes."""
+    conn = sqlite3.connect(DB_PATH, timeout=10)
+    conn.row_factory = sqlite3.Row
+    try:
+        yield conn
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def rows(conn, sql, args=()):
+    return [dict(r) for r in conn.execute(sql, args).fetchall()]
+
+
+def init_db():
+    DB_PATH.parent.mkdir(exist_ok=True)
+    INBOX.mkdir(exist_ok=True)
+    with connect() as conn:
+        conn.executescript(SCHEMA)
+        migrate(conn)
+        if conn.execute("SELECT COUNT(*) FROM settings").fetchone()[0] == 0:
+            seed(conn)
+
+
+def seed(conn):
+    data = json.loads(SEED.read_text(encoding="utf-8"))
+    for key, value in data["settings"].items():
+        conn.execute("INSERT INTO settings VALUES (?, ?)", (key, json.dumps(value)))
+    for table, fields in TABLE_FIELDS.items():
+        for rec in data.get(table, []):
+            insert(conn, table, rec)
+
+
+def insert(conn, table, rec, ext_id=None):
+    fields = TABLE_FIELDS[table] + ["ext_id"]
+    rec = {**rec, "ext_id": ext_id}
+    missing = [f for f in ("date",) if not rec.get(f)]
+    if missing:
+        raise ValueError(f"{table}: missing {missing}")
+    conn.execute(
+        f"INSERT OR IGNORE INTO {table} ({', '.join(fields)}) VALUES ({', '.join('?' * len(fields))})",
+        [rec.get(f) for f in fields],
+    )
+
+
+def local_date(iso):
+    return datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone().date().isoformat()
+
+
+_imported = {}  # file name -> mtime already imported by this process
+
+
+def import_inbox():
+    """Import new or changed JSON files in inbox/. Safe to repeat: workouts/routines are
+    upserted by id; food/water/body entries are skipped once their ext_id exists."""
+    counts = {"workouts": 0, "routines": 0}
+    with connect() as conn:
+        for path in sorted(INBOX.glob("*.json")):
+            mtime = path.stat().st_mtime
+            if _imported.get(path.name) == mtime:
+                continue
+            try:
+                doc = json.loads(path.read_text(encoding="utf-8"))
+            except ValueError as e:
+                raise ValueError(f"inbox/{path.name} is not valid JSON: {e}") from e
+            for w in doc.get("workouts", []):
+                conn.execute("DELETE FROM sets WHERE workout_id = ?", (w["id"],))
+                conn.execute(
+                    "INSERT OR REPLACE INTO workouts (id, title, routine_id, start_time, end_time, local_date, description) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (w["id"], w["title"], w.get("routine_id"), w["start_time"],
+                     w["end_time"], local_date(w["start_time"]), w.get("description") or None),
+                )
+                for ei, ex in enumerate(w["exercises"]):
+                    for si, s in enumerate(ex["sets"]):
+                        conn.execute(
+                            "INSERT INTO sets VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                            (w["id"], ei, ex["title"], ex.get("exercise_template_id"),
+                             si, s.get("type"), s.get("weight_kg"), s.get("reps")),
+                        )
+                counts["workouts"] += 1
+            for r in doc.get("routines", []):
+                conn.execute("INSERT OR REPLACE INTO routines VALUES (?, ?, ?)",
+                             (r["id"], r["title"], json.dumps(r)))
+                counts["routines"] += 1
+            for table in TABLE_FIELDS:
+                for rec in doc.get(table, []):
+                    insert(conn, table, rec, ext_id=rec["ext_id"])
+            _imported[path.name] = mtime
+    return counts
+
+
+def settings(conn):
+    return {r["key"]: json.loads(r["value"]) for r in rows(conn, "SELECT * FROM settings")}
+
+
+def daily_nutrition(conn, end, days):
+    out = []
+    for i in range(days - 1, -1, -1):
+        d = (end - timedelta(days=i)).isoformat()
+        f = conn.execute(
+            "SELECT COALESCE(SUM(kcal),0), COALESCE(SUM(protein),0) FROM food WHERE date = ?", (d,)
+        ).fetchone()
+        w = conn.execute("SELECT COALESCE(SUM(ml),0) FROM water WHERE date = ?", (d,)).fetchone()
+        out.append({"date": d, "kcal": f[0], "protein": f[1], "water_ml": w[0]})
+    return out
+
+
+def workouts(conn):
+    ws = rows(conn, "SELECT * FROM workouts ORDER BY start_time DESC LIMIT 100")
+    for w in ws:
+        w["sets"] = rows(
+            conn, "SELECT exercise, template_id, set_index, type, weight_kg, reps FROM sets "
+                  "WHERE workout_id = ? ORDER BY ex_index, set_index", (w["id"],))
+    return ws
+
+
+def state(day):
+    import_inbox()
+    with connect() as conn:
+        cfg = settings(conn)
+        return {
+            "date": day.isoformat(),
+            "settings": cfg,
+            "plan": json.loads(PLAN.read_text(encoding="utf-8")),
+            "food": rows(conn, "SELECT * FROM food WHERE date = ? ORDER BY time", (day.isoformat(),)),
+            "water": rows(conn, "SELECT * FROM water WHERE date = ? ORDER BY time", (day.isoformat(),)),
+            "nutrition_days": daily_nutrition(conn, day, 14),
+            "body": rows(conn, "SELECT * FROM body ORDER BY date DESC, id DESC"),
+            "workouts": workouts(conn),
+            "routines": [json.loads(r["json"]) for r in rows(conn, "SELECT json FROM routines ORDER BY title")],
+        }
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def send_json(self, obj, code=200):
+        body = json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        try:
+            self.route_get(urlparse(self.path))
+        except (OSError, KeyError, ValueError, TypeError, sqlite3.Error) as e:
+            self.send_json({"error": f"{type(e).__name__}: {e}"}, 500)
+
+    def route_get(self, url):
+        if url.path == "/api/state":
+            q = parse_qs(url.query)
+            day = date.fromisoformat(q["date"][0]) if "date" in q else date.today()
+            return self.send_json(state(day))
+        if url.path in ("/", "/index.html"):
+            body = (ROOT / "index.html").read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            return self.wfile.write(body)
+        self.send_json({"error": "not found"}, 404)
+
+    def do_POST(self):
+        url = urlparse(self.path)
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+            payload = json.loads(self.rfile.read(length) or b"{}")
+            if url.path == "/api/add":
+                table = payload["table"]
+                if table not in TABLE_FIELDS:
+                    raise ValueError(f"unknown table {table}")
+                with connect() as conn:
+                    insert(conn, table, payload["record"])
+                return self.send_json({"ok": True})
+            if url.path == "/api/delete":
+                table = payload["table"]
+                if table not in TABLE_FIELDS:
+                    raise ValueError(f"unknown table {table}")
+                with connect() as conn:
+                    conn.execute(f"DELETE FROM {table} WHERE id = ?", (payload["id"],))
+                return self.send_json({"ok": True})
+            if url.path == "/api/settings":
+                with connect() as conn:
+                    for key, value in payload.items():
+                        conn.execute("INSERT OR REPLACE INTO settings VALUES (?, ?)", (key, json.dumps(value)))
+                return self.send_json({"ok": True})
+        except (KeyError, ValueError, TypeError, sqlite3.Error) as e:
+            return self.send_json({"error": f"{type(e).__name__}: {e}"}, 400)
+        self.send_json({"error": "not found"}, 404)
+
+
+def lan_ip():
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("10.255.255.255", 1))
+        return s.getsockname()[0]
+    except OSError:
+        return "your-pc-ip"
+    finally:
+        s.close()
+
+
+class Server(ThreadingHTTPServer):
+    # Windows lets two processes share a port when SO_REUSEADDR is set, so a second
+    # copy would start silently while the browser keeps talking to the old one.
+    allow_reuse_address = sys.platform != "win32"
+    daemon_threads = True
+
+
+if __name__ == "__main__":
+    try:
+        server = Server(("0.0.0.0", PORT), Handler)
+    except OSError:
+        raise SystemExit(f"Port {PORT} is busy: an older Argus window is still running.\n"
+                         "Close every Argus / python window, then start this again.")
+    init_db()
+    print(f"Argus running:  http://localhost:{PORT}")
+    print(f"On your phone (same Wi-Fi):  http://{lan_ip()}:{PORT}")
+    print("Close this window to stop.")
+    webbrowser.open(f"http://localhost:{PORT}")
+    server.serve_forever()
