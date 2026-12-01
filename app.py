@@ -29,7 +29,7 @@ INBOX = ROOT / "inbox"
 SEED = ROOT / "seed.json"
 PLAN = ROOT / "plan.json"
 PORT = 8766
-GEMINI_MODEL = "gemini-2.5-flash"   # free tier, reads images
+GEMINI_MODEL = "gemini-3.8-flash"   # Google closed 2.5 Flash to new API keys
 GEMINI_URL = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent"
 
 SCHEMA = """
