@@ -37,11 +37,11 @@ Runs on any PC with Python 3.9+ installed. No other installs needed.
    If they use Hevy and Claude, Claude can write this file (and their finished workouts) for them.
 
 5. **Start it**: double-click `start.bat` (Windows) or run `python app.py`. It opens
-   http://localhost:8765. If `python` isn't found, install Python from python.org and tick
+   http://localhost:8766. If `python` isn't found, install Python from python.org and tick
    "Add Python to PATH".
 
 ## Good to know
-- Only one copy can run at a time. If the window says port 8765 is busy, close the other
+- Only one copy can run at a time. If the window says port 8766 is busy, close the other
   Argus window first.
 - After changing `app.py`, close the window and start it again (a page refresh is not enough).
   Changes to `plan.json` show up on refresh.

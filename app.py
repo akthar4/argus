@@ -23,7 +23,7 @@ DB_PATH = ROOT / "data" / "training.db"
 INBOX = ROOT / "inbox"
 SEED = ROOT / "seed.json"
 PLAN = ROOT / "plan.json"
-PORT = 8765
+PORT = 8766
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS workouts (
