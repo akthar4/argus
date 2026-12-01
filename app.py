@@ -8,8 +8,10 @@ water and body entries you send in chat. The app imports that folder
 every time the page loads or refreshes (it refreshes itself every 30 s).
 """
 import json
+import os
 import socket
 import sys
+import time
 from contextlib import contextmanager
 import sqlite3
 import webbrowser
@@ -158,6 +160,44 @@ def import_inbox():
     return counts
 
 
+# ---------- validation for things edited in the app ----------
+KINDS = {"gym", "class", "other"}
+SETTING_TYPES = {"name": str, "kcal_target": (int, float), "protein_target": (int, float), "water_target_ml": (int, float)}
+
+
+def check_block(b):
+    day, start, end, title, note, kind = b
+    if not (isinstance(day, int) and 0 <= day <= 6):
+        raise ValueError(f"day must be 0 (Mon) to 6 (Sun), got {day!r}")
+    if not (0 <= start < end <= 24):
+        raise ValueError(f"'{title}': start must be before end, within 00:00–24:00")
+    if not str(title).strip():
+        raise ValueError("every block needs a title")
+    if kind not in KINDS:
+        raise ValueError(f"'{title}': kind must be gym, class or other, got {kind!r}")
+    return [day, float(start), float(end), str(title).strip(), str(note or "").strip(), kind]
+
+
+def save_blocks(blocks):
+    plan = json.loads(PLAN.read_text(encoding="utf-8"))
+    plan["layouts"] = [{"name": "Weekly timetable", "from": "2000-01-01",
+                        "blocks": sorted((check_block(b) for b in blocks), key=lambda b: (b[0], b[1]))}]
+    tmp = PLAN.with_suffix(".tmp")
+    tmp.write_text(json.dumps(plan, indent=1, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, PLAN)   # never leave a half-written plan.json
+
+
+def load_plan():
+    """plan.json plus the gym rotation, which comes from the timetable's gym blocks."""
+    plan = json.loads(PLAN.read_text(encoding="utf-8"))
+    rotation = {}
+    for b in plan["layouts"][-1]["blocks"]:
+        if b[5] == "gym":
+            rotation.setdefault(str(b[0]), b[3])
+    plan["rotation"] = rotation
+    return plan
+
+
 def settings(conn):
     return {r["key"]: json.loads(r["value"]) for r in rows(conn, "SELECT * FROM settings")}
 
@@ -190,7 +230,7 @@ def state(day):
         return {
             "date": day.isoformat(),
             "settings": cfg,
-            "plan": json.loads(PLAN.read_text(encoding="utf-8")),
+            "plan": load_plan(),
             "food": rows(conn, "SELECT * FROM food WHERE date = ? ORDER BY time", (day.isoformat(),)),
             "water": rows(conn, "SELECT * FROM water WHERE date = ? ORDER BY time", (day.isoformat(),)),
             "nutrition_days": daily_nutrition(conn, day, 14),
@@ -252,9 +292,55 @@ class Handler(BaseHTTPRequestHandler):
                     conn.execute(f"DELETE FROM {table} WHERE id = ?", (payload["id"],))
                 return self.send_json({"ok": True})
             if url.path == "/api/settings":
+                for key, value in payload.items():
+                    if key not in SETTING_TYPES or not isinstance(value, SETTING_TYPES[key]):
+                        raise ValueError(f"bad setting {key}={value!r}")
                 with connect() as conn:
                     for key, value in payload.items():
                         conn.execute("INSERT OR REPLACE INTO settings VALUES (?, ?)", (key, json.dumps(value)))
+                return self.send_json({"ok": True})
+            if url.path == "/api/plan":
+                save_blocks(payload["blocks"])
+                return self.send_json({"ok": True})
+            if url.path == "/api/routine":
+                r = payload["routine"]
+                title = r["title"].strip()
+                exercises = [{"title": e["title"].strip(), "sets": [{"weight_kg": float(s["weight_kg"])} for s in e["sets"]]}
+                             for e in r["exercises"] if e["title"].strip()]
+                if not title or not exercises or any(not e["sets"] for e in exercises):
+                    raise ValueError("a routine needs a name and at least one exercise with sets")
+                rid = r.get("id") or f"r-{time.time_ns()}"
+                with connect() as conn:
+                    clash = conn.execute("SELECT id FROM routines WHERE title = ? AND id != ?", (title, rid)).fetchone()
+                    if clash:
+                        raise ValueError(f"there is already a routine called {title}")
+                    conn.execute("INSERT OR REPLACE INTO routines VALUES (?, ?, ?)",
+                                 (rid, title, json.dumps({"id": rid, "title": title, "exercises": exercises})))
+                return self.send_json({"ok": True, "id": rid})
+            if url.path == "/api/delete_routine":
+                with connect() as conn:
+                    conn.execute("DELETE FROM routines WHERE id = ?", (payload["id"],))
+                return self.send_json({"ok": True})
+            if url.path == "/api/workout":
+                w = payload["workout"]
+                day = date.fromisoformat(w["date"]).isoformat()
+                sets = [(ei, e["title"], si, float(s["weight_kg"]), int(s["reps"]))
+                        for ei, e in enumerate(w["exercises"]) for si, s in enumerate(e["sets"])
+                        if s.get("reps") not in (None, "")]
+                if not w["title"].strip() or not sets:
+                    raise ValueError("a workout needs a name and at least one set with reps")
+                wid, now = f"m-{time.time_ns()}", datetime.now().strftime("%H:%M:%S")
+                with connect() as conn:
+                    conn.execute("INSERT INTO workouts (id, title, routine_id, start_time, end_time, local_date, description) "
+                                 "VALUES (?, ?, NULL, ?, ?, ?, ?)",
+                                 (wid, w["title"].strip(), f"{day}T{now}", f"{day}T{now}", day, (w.get("note") or "").strip() or None))
+                    conn.executemany("INSERT INTO sets VALUES (?, ?, ?, NULL, ?, 'normal', ?, ?)",
+                                     [(wid, ei, t, si, kg, reps) for ei, t, si, kg, reps in sets])
+                return self.send_json({"ok": True})
+            if url.path == "/api/delete_workout":
+                with connect() as conn:
+                    conn.execute("DELETE FROM sets WHERE workout_id = ?", (payload["id"],))
+                    conn.execute("DELETE FROM workouts WHERE id = ?", (payload["id"],))
                 return self.send_json({"ok": True})
         except (KeyError, ValueError, TypeError, sqlite3.Error) as e:
             return self.send_json({"error": f"{type(e).__name__}: {e}"}, 400)

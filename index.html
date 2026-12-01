@@ -117,6 +117,19 @@ details.more[open]>summary::after{transform:rotate(-135deg)}
 .chart g:hover .m{filter:brightness(1.15)}
 .chart .lbl{fill:var(--ink);font:600 12px var(--body)}
 .chartnote{font-size:12.5px;color:var(--soft);margin:6px 0 0}
+.tscroll{overflow-x:auto;max-width:100%}
+label.small{display:inline-flex;flex-direction:column;gap:4px;max-width:100%}
+label.small>input{max-width:100%}
+.wset{white-space:nowrap}
+main>*,.more,.card{min-width:0}
+.setup ol{margin:0 0 12px;padding-left:20px;line-height:1.8}
+.exhead,.exrow{display:grid;grid-template-columns:1.4fr 1fr;gap:8px;margin-top:6px}
+.exhead{font-size:12px;color:var(--soft);margin-top:12px}
+.filebtn{display:inline-flex;align-items:center;cursor:pointer;font:500 13.5px var(--body);padding:8px 16px;border-radius:99px;border:1px solid var(--line);color:var(--ink)}
+.filebtn:hover{background:var(--raise)}
+.filebtn:focus-within{outline:2px solid var(--accent)}
+tr.editing td{background:color-mix(in srgb,var(--accent) 12%,transparent)}
+select{font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--raise);color:var(--ink)}
 .multi{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr))}
 .multi h3{font:600 13.5px var(--display);margin:0 0 2px}
 /* plan timetable */
@@ -215,9 +228,11 @@ const ICONS = (() => {
     Nutrition: s('<path d="M7 3v8a3 3 0 0 0 6 0V3M10 3v18M17 3c-2 2-2 6 0 8v10"/>'),
     Body: s('<path d="M4 20l4-10 4 4 4-8 4 14"/>'),
     Plan: s('<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>'),
+    Settings: s('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>'),
   };
 })();
-const TABS = ["Home", "Workouts", "Nutrition", "Body", "Plan"];
+const TABS = ["Home", "Workouts", "Nutrition", "Body", "Plan", "Settings"];
+let editBlock = null, logRoutine = null;
 let S = null, tab = "Home", layoutIdx = null, day = null, logOpen = null;
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -248,8 +263,8 @@ async function load() {
   try { S = await api(`/api/state?date=${day}`); }
   catch (e) { showError(e instanceof TypeError ? "Can't reach the Argus server." : e.message); return; }
   const hr = new Date().getHours();
-  $("#greet").textContent = `${hr < 12 ? "Good morning" : hr < 18 ? "Good afternoon" : "Good evening"}, ${S.settings.name}`;
-  document.title = `${S.settings.name}'s Argus`;
+  $("#greet").textContent = S.settings.name ? `${hr < 12 ? "Good morning" : hr < 18 ? "Good afternoon" : "Good evening"}, ${S.settings.name}` : "Welcome to Argus";
+  document.title = S.settings.name ? `${S.settings.name}'s Argus` : "Argus";
   $("#daylbl").title = day === t ? "" : "Back to today";
   $("#daylbl").textContent = day === t ? "Today" : day === addDays(t, -1) ? "Yesterday" : day === addDays(t, 1) ? "Tomorrow"
     : new Date(day + "T00:00").toLocaleDateString("en-SG", {weekday: "short", day: "numeric", month: "short"});
@@ -383,6 +398,8 @@ function viewHome() {
   </div>
   ${logOpen ? `<div class="logpanel">${panels[logOpen]}</div>` : ""}
 
+  ${setupSteps().length ? `<div class="card setup"><h2>Set up Argus</h2><ol>${setupSteps().map(s => `<li>${s}</li>`).join("")}</ol>
+    <button class="btn" data-tab="Settings">Open Settings</button></div>` : ""}
   <div class="dash">
     <section class="card a-today">
       <div class="cardhead"><h2>${isToday ? "Today" : new Date(d + "T00:00").toLocaleDateString("en-SG", {weekday: "long", day: "numeric", month: "short"})}</h2><span class="chipsel">Progress to daily goals</span></div>
@@ -419,7 +436,7 @@ function viewHome() {
       ${routine ? `<table><thead><tr><th>#</th><th>Exercise</th><th class="num">Set 1</th><th class="num">Set 2</th></tr></thead><tbody>
         ${routine.exercises.map((e, i) => `<tr><td class="muted">${i + 1}</td><td>${esc(e.title)}</td>${e.sets.map(s => `<td class="num">${s.weight_kg} kg</td>`).join("")}</tr>`).join("")}
         </tbody></table><p class="chartnote">Every set to failure in 6–8 reps.</p>`
-        : session ? `<p class="muted">${esc(session)} has no exercises yet. Add the routine (see README, step 4).</p>`
+        : session ? `<p class="muted">${esc(session)} has no exercises yet. Add a routine called "${esc(session)}" in Settings.</p>`
         : `<p class="muted">No lifting today.${blocks.some(b => b[5] !== "class") ? ` Still on: ${blocks.filter(b => b[5] !== "class").map(b => esc(b[3])).join(", ")}.` : ""}</p>`}`}
     </section>
 
@@ -472,14 +489,16 @@ function viewWorkouts() {
     <div><b>${counts["Planned"]}</b><span>already set to new weights</span></div>
     <div><b>${counts["Drop a step"]}</b><span>too heavy, drop a step</span></div>
   </section>
-  <div class="card"><h2>Next session</h2><p class="chartnote" style="margin:-8px 0 10px">"Need more weight" means you hit 8 on every set but the routine still has the old weight. Tell Claude and the routine gets updated.</p>
-    <table><thead><tr><th>Exercise</th><th class="num">Last time (kg × reps)</th><th class="num">Routine now</th><th>Status</th></tr></thead><tbody>${rows || `<tr><td class="muted">No workouts yet.</td></tr>`}</tbody></table>
+  ${workoutLogCard()}
+  <div class="card"><h2>Next session</h2><p class="chartnote" style="margin:-8px 0 10px">"Need more weight" means you hit 8 on every set but the routine still has the old weight. Raise it in Settings → Routines.</p>
+    <div class="tscroll"><table><thead><tr><th>Exercise</th><th class="num">Last time (kg × reps)</th><th class="num">Routine now</th><th>Status</th></tr></thead><tbody>${rows || `<tr><td class="muted" colspan="4">No workouts yet.</td></tr>`}</tbody></table></div>
   </div>
   <div class="stack">
     ${more("Strength trend charts", `<p class="chartnote" style="margin:0 0 14px">Estimated 1-rep max from your best set each session. A rising line means you're getting stronger.</p>
       <div class="multi">${current.map(([ex, hist]) => `<div><h3>${esc(ex)}</h3>${lineChart({points: hist.map(hh => ({label: shortDate(hh.date), value: Math.max(...hh.sets.map(e1rm))})), unit: " kg"})}</div>`).join("")}</div>`)}
     ${more(`Session history <span class="count">${S.workouts.length}</span>`, `<div class="grid2">${S.workouts.map(w => `<div><h3>${esc(w.title)}</h3>
-      <p class="muted small" style="margin:0 0 6px">${new Date(w.local_date + "T00:00").toLocaleDateString("en-SG", {weekday: "short", day: "numeric", month: "short"})}, ${Math.round((new Date(w.end_time) - new Date(w.start_time)) / 60000)} min${w.description ? `, ${esc(w.description)}` : ""}</p>
+      <p class="muted small" style="margin:0 0 6px">${new Date(w.local_date + "T00:00").toLocaleDateString("en-SG", {weekday: "short", day: "numeric", month: "short"})}${(m => m > 0 ? `, ${m} min` : "")(Math.round((new Date(w.end_time) - new Date(w.start_time)) / 60000))}${w.description ? `, ${esc(w.description)}` : ""}
+      ${w.id.startsWith("m-") ? ` <button class="x" aria-label="Delete workout" data-delworkout="${esc(w.id)}">×</button>` : ""}</p>
       <table><tbody>${groupSets(w.sets)}</tbody></table></div>`).join("")}</div>`)}
   </div>`;
 }
@@ -511,12 +530,7 @@ function viewNutrition() {
         <td class="num">${x.kcal ? `<span class="pill ${cls(x.kcal, st.kcal_target)}">${fmt(x.kcal)}</span>` : "–"}</td>
         <td class="num">${x.protein ? `<span class="pill ${cls(x.protein, st.protein_target)}">${fmt(x.protein, 1)} g</span>` : "–"}</td>
         <td class="num">${x.water_ml ? `<span class="pill ${cls(x.water_ml, st.water_target_ml)}">${fmt(x.water_ml / 1000, 2)} L</span>` : "–"}</td></tr>`).join("")}</tbody></table>`)}
-    ${more("Change goals", `<form class="row" id="targetForm">
-      <label class="small">kcal<br><input name="kcal_target" type="number" value="${st.kcal_target}" style="width:90px"></label>
-      <label class="small">Protein g<br><input name="protein_target" type="number" value="${st.protein_target}" style="width:90px"></label>
-      <label class="small">Water ml<br><input name="water_target_ml" type="number" value="${st.water_target_ml}" style="width:90px"></label>
-      <button class="btn" style="align-self:end">Save goals</button></form>
-      <p class="muted small">Recomp: eat at maintenance. Steady weekly weight means the calories are right.</p>`)}
+    <p class="muted small" style="margin:4px 2px">Change your goals in Settings. Steady weekly weight means the calories are right.</p>
   </div>`;
 }
 
@@ -581,7 +595,131 @@ function viewPlan() {
 }
 
 /* ---------- wiring ---------- */
-const VIEWS = {Home: viewHome, Workouts: viewWorkouts, Nutrition: viewNutrition, Body: viewBody, Plan: viewPlan};
+/* ---------- Settings ---------- */
+const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const KIND_LABEL = {gym: "Gym", class: "Class", other: "Other"};
+const planBlocks = () => S.plan.layouts[S.plan.layouts.length - 1].blocks;
+const toHours = t => { const [h, m] = t.split(":").map(Number); return h + m / 60; };
+const hmInput = h => hm(h);
+function setupSteps() {
+  const steps = [];
+  if (!S.settings.name) steps.push("Add your name and daily goals.");
+  if (!planBlocks().length) steps.push("Add your timetable, or upload it as a CSV.");
+  if (!S.routines.length) steps.push("Create your gym routines (the exercises and weights for each gym day).");
+  return steps;
+}
+const exRow = (title = "", kgs = "") => `<div class="exrow"><input name="ex" placeholder="Exercise, e.g. Bench Press" value="${esc(title)}">
+  <input name="kg" placeholder="kg per set, e.g. 40, 40" value="${esc(kgs)}"></div>`;
+function routineForm(r) {
+  const ex = r ? r.exercises : [];
+  return `<form class="routineForm" data-id="${r ? esc(r.id) : ""}">
+    <label class="small">Routine name (must match the gym block name in your timetable)<br>
+      <input name="title" required value="${r ? esc(r.title) : ""}" placeholder="e.g. Upper A" style="width:240px"></label>
+    <div class="exhead"><span>Exercise</span><span>Weight per set (kg), comma separated</span></div>
+    <div class="exrows">${ex.map(e => exRow(e.title, e.sets.map(s => s.weight_kg).join(", "))).join("")}${r ? "" : exRow() + exRow() + exRow()}</div>
+    <div class="row" style="margin-top:8px"><button type="button" class="btn ghost" data-addrow>+ Add exercise</button>
+      <button class="btn">${r ? "Save routine" : "Create routine"}</button>
+      ${r ? `<button type="button" class="btn ghost" data-delroutine="${esc(r.id)}">Delete routine</button>` : ""}</div>
+    <p class="chartnote">Clear an exercise's name to remove it, then save.</p></form>`;
+}
+function viewSettings() {
+  const st = S.settings, blocks = planBlocks(), eb = editBlock != null ? blocks[editBlock] : null;
+  return `
+  <div class="card"><h2>Profile and goals</h2>
+    <form class="row" id="profileForm">
+      <label class="small">Name<br><input name="name" required value="${esc(st.name)}" style="width:180px"></label>
+      <label class="small">Calories (kcal)<br><input name="kcal_target" type="number" min="1" required value="${st.kcal_target}" style="width:110px"></label>
+      <label class="small">Protein (g)<br><input name="protein_target" type="number" min="1" required value="${st.protein_target}" style="width:110px"></label>
+      <label class="small">Water (ml)<br><input name="water_target_ml" type="number" min="1" required value="${st.water_target_ml}" style="width:110px"></label>
+      <button class="btn" style="align-self:end">Save</button></form></div>
+
+  <div class="card"><div class="cardhead"><h2>Timetable</h2>
+      <div class="row" style="margin:0"><label class="btn ghost filebtn">Upload CSV<input type="file" id="csvFile" accept=".csv,text/csv" hidden></label>
+      <button class="btn ghost" data-csv-download>${blocks.length ? "Download as CSV" : "Download CSV template"}</button></div></div>
+    <p class="chartnote" style="margin:-4px 0 12px">CSV columns: day, start, end, title, note, type. Day is Mon–Sun, times are 24h like 09:00, type is gym, class or other. Uploading replaces the whole timetable. Gym blocks set which routine is on which day.</p>
+    <form class="row blockform" id="blockForm">
+      <select name="day">${DAYS.map((x, i) => `<option value="${i}" ${eb && eb[0] === i ? "selected" : ""}>${x}</option>`).join("")}</select>
+      <input name="start" type="time" required value="${eb ? hmInput(eb[1]) : "09:00"}">
+      <input name="end" type="time" required value="${eb ? hmInput(eb[2]) : "10:00"}">
+      <input name="title" required placeholder="Title, e.g. Upper A" list="routineNames" value="${eb ? esc(eb[3]) : ""}" style="flex:1 1 140px">
+      <datalist id="routineNames">${S.routines.map(r => `<option value="${esc(r.title)}">`).join("")}</datalist>
+      <input name="note" placeholder="Room or note" value="${eb ? esc(eb[4]) : ""}" style="flex:1 1 120px">
+      <select name="kind">${Object.entries(KIND_LABEL).map(([k, l]) => `<option value="${k}" ${eb && eb[5] === k ? "selected" : ""}>${l}</option>`).join("")}</select>
+      <button class="btn">${eb ? "Save block" : "Add block"}</button>
+      ${eb ? `<button type="button" class="btn ghost" data-tab="Settings">Cancel</button>` : ""}</form>
+    <div class="tscroll"><table style="margin-top:10px"><thead><tr><th>Day</th><th>Time</th><th>Title</th><th>Note</th><th>Type</th><th></th></tr></thead><tbody>
+      ${blocks.map((b, i) => `<tr${i === editBlock ? ' class="editing"' : ""}><td>${DAYS[b[0]]}</td><td>${hm(b[1])}–${hm(b[2])}</td><td>${esc(b[3])}</td><td class="muted">${esc(b[4])}</td><td>${KIND_LABEL[b[5]]}</td>
+        <td class="num"><button class="x" aria-label="Edit" data-editblock="${i}">✎</button><button class="x" aria-label="Delete" data-delblock="${i}">×</button></td></tr>`).join("")
+        || `<tr><td class="muted" colspan="6">No blocks yet. Add one above or upload a CSV.</td></tr>`}</tbody></table></div></div>
+
+  <div class="card"><h2>Gym routines</h2>
+    <p class="chartnote" style="margin:-4px 0 12px">Each routine is one gym day's exercises and target weights. Name it the same as its gym block in the timetable, e.g. "Upper A".</p>
+    <div class="stack">
+      ${S.routines.map(r => more(`${esc(r.title)} <span class="count">${r.exercises.length} exercises</span>`, routineForm(r))).join("")}
+      ${more("+ New routine", routineForm(null))}
+    </div></div>`;
+}
+function csvCell(v) { v = String(v); return /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; }
+function downloadCSV() {
+  const rows = planBlocks().length ? planBlocks().map(b => [DAYS[b[0]], hm(b[1]), hm(b[2]), b[3], b[4], b[5]])
+    : [["Mon", "09:00", "11:00", "Maths lecture", "Room 1-01", "class"], ["Mon", "18:00", "19:30", "Upper A", "", "gym"], ["Sat", "10:00", "12:00", "Football", "", "other"]];
+  const csv = [["day", "start", "end", "title", "note", "type"], ...rows].map(r => r.map(csvCell).join(",")).join("\r\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([csv], {type: "text/csv"})); a.download = "timetable.csv"; a.click();
+  URL.revokeObjectURL(a.href);
+}
+function parseCSV(text) {
+  const rows = []; let row = [], cell = "", q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) { if (c === '"' && text[i + 1] === '"') { cell += '"'; i++; } else if (c === '"') q = false; else cell += c; }
+    else if (c === '"') q = true;
+    else if (c === ",") { row.push(cell); cell = ""; }
+    else if (c === "\n" || c === "\r") { if (c === "\r" && text[i + 1] === "\n") i++; row.push(cell); rows.push(row); row = []; cell = ""; }
+    else cell += c;
+  }
+  if (cell || row.length) { row.push(cell); rows.push(row); }
+  return rows.filter(r => r.some(x => x.trim()));
+}
+function parseTimetableCSV(text) {
+  const rows = parseCSV(text.replace(/^\ufeff/, ""));
+  if (!rows.length) throw new Error("The file is empty");
+  const head = rows[0].map(x => x.trim().toLowerCase());
+  const col = n => { const i = head.indexOf(n); if (i < 0) throw new Error(`Missing column "${n}". Expected: day, start, end, title, note, type`); return i; };
+  const [cd, cs, ce, ct, cn, ck] = ["day", "start", "end", "title", "note", "type"].map(col);
+  return rows.slice(1).map((r, i) => {
+    const line = i + 2, dayName = (r[cd] || "").trim().slice(0, 3).toLowerCase();
+    const dayIdx = DAYS.findIndex(x => x.toLowerCase() === dayName);
+    if (dayIdx < 0) throw new Error(`Line ${line}: day "${r[cd]}" should be Mon–Sun`);
+    const time = v => { const m = (v || "").trim().match(/^(\d{1,2}):(\d{2})$/); if (!m) throw new Error(`Line ${line}: time "${v}" should look like 09:00`); return +m[1] + +m[2] / 60; };
+    const kind = (r[ck] || "").trim().toLowerCase();
+    if (!KIND_LABEL[kind]) throw new Error(`Line ${line}: type "${r[ck]}" should be gym, class or other`);
+    if (!(r[ct] || "").trim()) throw new Error(`Line ${line}: title is empty`);
+    return [dayIdx, time(r[cs]), time(r[ce]), r[ct].trim(), (r[cn] || "").trim(), kind];
+  });
+}
+
+/* ---------- manual workout logging ---------- */
+function workoutLogCard() {
+  const {session} = dayInfo(S.date);
+  const pick = logRoutine ?? (session && S.routines.some(r => r.title === session) ? session : (S.routines[0]?.title ?? ""));
+  const r = S.routines.find(x => x.title === pick);
+  const exs = r ? r.exercises : [{title: "", sets: [{weight_kg: ""}, {weight_kg: ""}]}];
+  return more(`Log a workout`, `<form id="workoutForm">
+    <div class="row" style="margin-top:0">
+      <label class="small">Routine<br><select id="logRoutine">${S.routines.map(x => `<option ${x.title === pick ? "selected" : ""}>${esc(x.title)}</option>`).join("")}<option value="" ${r ? "" : "selected"}>Other</option></select></label>
+      <label class="small">Name<br><input name="title" required value="${esc(r ? r.title : "")}" placeholder="e.g. Push day" style="width:160px"></label>
+      <label class="small">Gym or note<br><input name="note" placeholder="Optional" style="width:180px"></label>
+    </div>
+    <div class="tscroll"><table style="margin-top:10px"><thead><tr><th>Exercise</th>${exs[0].sets.map((_, i) => `<th>Set ${i + 1} (kg × reps)</th>`).join("")}</tr></thead><tbody>
+      ${exs.map(e => `<tr class="wex"><td><input name="ex" value="${esc(e.title)}" placeholder="Exercise" style="width:100%"></td>
+        ${e.sets.map(s => `<td class="wset"><input name="kg" type="number" step="any" value="${s.weight_kg}" style="width:72px"> × <input name="reps" type="number" min="0" placeholder="reps" style="width:64px"></td>`).join("")}</tr>`).join("")}
+    </tbody></table></div>
+    <div class="row"><button class="btn">Save workout for ${shortDate(S.date)}</button></div>
+    <p class="chartnote">Weights come from the routine. Fill in your reps; sets left without reps are skipped.</p></form>`, true);
+}
+
+const VIEWS = {Home: viewHome, Workouts: viewWorkouts, Nutrition: viewNutrition, Body: viewBody, Plan: viewPlan, Settings: viewSettings};
 function render() {
   const open = new Set([...document.querySelectorAll("details.more[open]")].map(d => d.dataset.k));
   $(".datenav").hidden = tab !== "Home";
@@ -593,10 +731,21 @@ function render() {
   document.querySelectorAll("details.more").forEach(d => { if (open.has(d.dataset.k)) d.open = true; });
 }
 document.addEventListener("click", e => {
+  const x = e.target.closest("[data-delworkout],[data-delroutine],[data-delblock],[data-editblock],[data-addrow],[data-csv-download]");
+  if (x) {
+    const run = p => p.then(() => load()).catch(err => toast("Error: " + err.message));
+    if (x.dataset.delworkout && confirm("Delete this workout?")) run(api("/api/delete_workout", {id: x.dataset.delworkout}).then(() => toast("Workout deleted")));
+    if (x.dataset.delroutine && confirm("Delete this routine?")) run(api("/api/delete_routine", {id: x.dataset.delroutine}).then(() => toast("Routine deleted")));
+    if (x.dataset.delblock) run(api("/api/plan", {blocks: planBlocks().filter((_, i) => i !== +x.dataset.delblock)}).then(() => toast("Removed")));
+    if (x.dataset.editblock) { editBlock = +x.dataset.editblock; render(); document.querySelector("#blockForm [name=title]")?.focus(); }
+    if (x.dataset.addrow) { x.closest("form").querySelector(".exrows").insertAdjacentHTML("beforeend", exRow()); }
+    if (x.dataset.csvDownload != null) downloadCSV();
+    return;
+  }
   const t = e.target.closest("[data-tab],[data-del],[data-water],[data-layout],[data-log],[data-goto]");
   if (!t) return;
   if (t.dataset.tab) {
-    tab = t.dataset.tab;
+    tab = t.dataset.tab; editBlock = null;
     history.replaceState(null, "", tab === "Home" ? "/" : `#${tab}`);
     if (tab !== "Home" && day !== todayISO()) { day = todayISO(); load(); } else render();
   }
@@ -606,12 +755,47 @@ document.addEventListener("click", e => {
   if (t.dataset.goto) { day = t.dataset.goto; load(); }
   if (t.dataset.log) { logOpen = logOpen === t.dataset.log ? null : t.dataset.log; render(); document.querySelector(".logpanel input")?.focus(); }
 });
+document.addEventListener("change", async e => {
+  if (e.target.id === "logRoutine") { logRoutine = e.target.value; render(); }
+  if (e.target.id === "csvFile" && e.target.files[0]) {
+    try {
+      const blocks = parseTimetableCSV(await e.target.files[0].text());
+      if (!confirm(`Replace your timetable with ${blocks.length} blocks from this file?`)) return;
+      await api("/api/plan", {blocks}); toast(`Timetable uploaded: ${blocks.length} blocks`); await load();
+    } catch (err) { toast("Error: " + err.message); }
+    e.target.value = "";
+  }
+});
 document.addEventListener("submit", async e => {
   e.preventDefault();
   const f = Object.fromEntries(new FormData(e.target)), d = S.date;
   const num = v => v === "" || v == null ? null : +v;
   try {
-    if (e.target.id === "targetForm") { await api("/api/settings", {kcal_target: +f.kcal_target, protein_target: +f.protein_target, water_target_ml: +f.water_target_ml}); toast("Goals saved"); load(); }
+    if (e.target.id === "profileForm") {
+      await api("/api/settings", {name: f.name.trim(), kcal_target: +f.kcal_target, protein_target: +f.protein_target, water_target_ml: +f.water_target_ml});
+      toast("Saved"); await load();
+    }
+    if (e.target.id === "blockForm") {
+      const block = [+f.day, toHours(f.start), toHours(f.end), f.title, f.note, f.kind];
+      const blocks = editBlock == null ? [...planBlocks(), block] : planBlocks().map((b, i) => i === editBlock ? block : b);
+      await api("/api/plan", {blocks}); editBlock = null; toast("Timetable saved"); await load();
+    }
+    if (e.target.matches(".routineForm")) {
+      const form = e.target, rows = [...form.querySelectorAll(".exrow")];
+      const exercises = rows.map(r => ({title: r.querySelector("[name=ex]").value,
+        sets: r.querySelector("[name=kg]").value.split(/[,\s]+/).filter(Boolean).map(v => ({weight_kg: +v}))}));
+      if (exercises.some(x => x.title.trim() && x.sets.some(s => isNaN(s.weight_kg)))) throw new Error("Weights must be numbers, e.g. 40, 40");
+      await api("/api/routine", {routine: {id: form.dataset.id || null, title: f.title, exercises}});
+      toast("Routine saved"); await load();
+    }
+    if (e.target.id === "workoutForm") {
+      const exercises = [...e.target.querySelectorAll(".wex")].map(r => ({
+        title: r.querySelector("[name=ex]").value.trim(),
+        sets: [...r.querySelectorAll(".wset")].map(s => ({weight_kg: +s.querySelector("[name=kg]").value || 0, reps: s.querySelector("[name=reps]").value}))
+      })).filter(x => x.title);
+      await api("/api/workout", {workout: {date: d, title: f.title, note: f.note, exercises}});
+      logRoutine = null; toast("Workout logged"); await load();
+    }
   } catch (err) { toast("Error: " + err.message); }
   if (e.target.id === "waterForm") add("water", {date: d, time: nowHM(), ml: +f.ml}, `+${f.ml} ml water`);
   if (e.target.id === "foodForm") add("food", {date: d, time: nowHM(), item: f.item, kcal: +f.kcal, protein: +f.protein}, "Food logged");

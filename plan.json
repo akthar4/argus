@@ -12,64 +12,9 @@
   {
    "name": "Weekly timetable",
    "from": "2000-01-01",
-   "blocks": [
-    [
-     0,
-     9,
-     12,
-     "Example class",
-     "Room 1-01",
-     "class"
-    ],
-    [
-     0,
-     18,
-     19.5,
-     "Upper A",
-     "",
-     "gym"
-    ],
-    [
-     1,
-     18,
-     19.5,
-     "Lower A",
-     "",
-     "gym"
-    ],
-    [
-     3,
-     18,
-     19.5,
-     "Upper B",
-     "",
-     "gym"
-    ],
-    [
-     4,
-     18,
-     19.5,
-     "Lower B",
-     "",
-     "gym"
-    ],
-    [
-     5,
-     10,
-     12,
-     "Example activity",
-     "",
-     "other"
-    ]
-   ]
+   "blocks": []
   }
  ],
- "rotation": {
-  "0": "Upper A",
-  "1": "Lower A",
-  "3": "Upper B",
-  "4": "Lower B"
- },
  "rules": [
   "Every set to failure in 6–8 reps. Hit 8 on both sets → add weight next session.",
   "Under 6 → drop one step. 6–7 → keep the weight and chase 8.",
