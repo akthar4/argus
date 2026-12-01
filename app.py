@@ -3,10 +3,11 @@
 Run:  python app.py      then open http://localhost:8766
 No packages needed (Python 3.9+ standard library only).
 
-Claude drops JSON files into inbox/: Hevy workouts and routines, plus food,
-water and body entries you send in chat. The app imports that folder
+Everything is logged in the app. Food photos are read by Google Gemini when a
+key is set in Settings. Optional: JSON files dropped into inbox/ are imported
 every time the page loads or refreshes (it refreshes itself every 30 s).
 """
+import base64
 import json
 import os
 import socket
@@ -18,7 +19,9 @@ import webbrowser
 from datetime import date, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlparse
+from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parent
 DB_PATH = ROOT / "data" / "training.db"
@@ -26,6 +29,8 @@ INBOX = ROOT / "inbox"
 SEED = ROOT / "seed.json"
 PLAN = ROOT / "plan.json"
 PORT = 8766
+GEMINI_MODEL = "gemini-2.5-flash"   # free tier, reads images
+GEMINI_URL = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS workouts (
@@ -42,6 +47,7 @@ CREATE TABLE IF NOT EXISTS body (
   id INTEGER PRIMARY KEY, date TEXT, weight REAL, smm REAL, pbf REAL,
   fat_mass REAL, vfa REAL, notes TEXT);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS meals (id INTEGER PRIMARY KEY, name TEXT UNIQUE COLLATE NOCASE, kcal REAL, protein REAL);
 """
 
 TABLE_FIELDS = {
@@ -162,7 +168,72 @@ def import_inbox():
 
 # ---------- validation for things edited in the app ----------
 KINDS = {"gym", "class", "other"}
-SETTING_TYPES = {"name": str, "kcal_target": (int, float), "protein_target": (int, float), "water_target_ml": (int, float)}
+SETTING_TYPES = {"name": str, "kcal_target": (int, float), "protein_target": (int, float), "water_target_ml": (int, float),
+                 "weight_step": (int, float), "rest_seconds": int, "gemini_api_key": str}
+SETTING_DEFAULTS = {"weight_step": 2.5, "rest_seconds": 120}
+SECRET_SETTINGS = {"gemini_api_key"}   # never sent to the browser
+
+
+# ---------- food photos and descriptions -> Gemini ----------
+FOOD_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {"items": {"type": "ARRAY", "items": {
+        "type": "OBJECT",
+        "properties": {
+            "name": {"type": "STRING"},
+            "servings": {"type": "NUMBER"},
+            "kcal": {"type": "NUMBER"},
+            "protein_g": {"type": "NUMBER"},
+            "saved_meal": {"type": "STRING"},
+        },
+        "required": ["name", "servings", "kcal", "protein_g", "saved_meal"],
+    }}},
+    "required": ["items"],
+}
+
+
+def gemini_food(key, text, image_b64, meals):
+    """Ask Gemini what food is in a photo or description. Only the food goes to Google."""
+    saved = "; ".join(m["name"] for m in meals) or "none"
+    prompt = (
+        "List every food and drink in this meal as separate items. For each, give servings "
+        "(1 = one normal portion) and the total kcal and protein in grams for the amount shown. "
+        "Assume Singapore portion sizes and hawker cooking (include the oil) when relevant. "
+        f"The user's saved meals are: {saved}. If an item is one of these, set saved_meal to that exact "
+        "name, otherwise set saved_meal to an empty string."
+        + (f"\nThe user says: {text}" if text else "")
+    )
+    parts = [{"text": prompt}]
+    if image_b64:
+        base64.b64decode(image_b64, validate=True)   # fail here, not inside Google, on a broken upload
+        parts.append({"inline_data": {"mime_type": "image/jpeg", "data": image_b64}})
+    body = {"contents": [{"parts": parts}],
+            "generationConfig": {"response_mime_type": "application/json", "response_schema": FOOD_SCHEMA}}
+    req = Request(GEMINI_URL, data=json.dumps(body).encode(), method="POST",
+                  headers={"Content-Type": "application/json", "x-goog-api-key": key})
+    try:
+        with urlopen(req, timeout=60) as res:
+            reply = json.loads(res.read())
+    except HTTPError as e:
+        detail = json.loads(e.read() or b"{}").get("error", {}).get("message", e.reason)
+        raise ValueError(f"Gemini refused the request ({e.code}): {detail}") from e
+    except URLError as e:
+        raise ValueError(f"Can't reach Gemini. Check the internet connection. ({e.reason})") from e
+    cand = (reply.get("candidates") or [{}])[0]
+    if "content" not in cand:
+        why = cand.get("finishReason") or reply.get("promptFeedback", {}).get("blockReason") or "no reason given"
+        raise ValueError(f"Gemini gave no answer ({why}). Try another photo or describe the food.")
+    out = "".join(p.get("text", "") for p in cand["content"]["parts"] if not p.get("thought"))
+    by_name = {m["name"].lower(): m for m in meals}
+    items = []
+    for it in json.loads(out)["items"]:
+        m = by_name.get(it["saved_meal"].strip().lower())
+        n = max(float(it["servings"]), 0)
+        items.append({"item": m["name"] if m else it["name"], "servings": n,
+                      "kcal": round(m["kcal"] * n if m else it["kcal"]),
+                      "protein": round(m["protein"] * n if m else it["protein_g"], 1),
+                      "source": "saved" if m else "estimate"})
+    return items
 
 
 def check_block(b):
@@ -199,7 +270,7 @@ def load_plan():
 
 
 def settings(conn):
-    return {r["key"]: json.loads(r["value"]) for r in rows(conn, "SELECT * FROM settings")}
+    return {**SETTING_DEFAULTS, **{r["key"]: json.loads(r["value"]) for r in rows(conn, "SELECT * FROM settings")}}
 
 
 def daily_nutrition(conn, end, days):
@@ -227,9 +298,11 @@ def state(day):
     import_inbox()
     with connect() as conn:
         cfg = settings(conn)
+        public = {k: v for k, v in cfg.items() if k not in SECRET_SETTINGS}
         return {
             "date": day.isoformat(),
-            "settings": cfg,
+            "settings": {**public, "gemini_ready": bool(cfg.get("gemini_api_key"))},
+            "meals": rows(conn, "SELECT * FROM meals ORDER BY name"),
             "plan": load_plan(),
             "food": rows(conn, "SELECT * FROM food WHERE date = ? ORDER BY time", (day.isoformat(),)),
             "water": rows(conn, "SELECT * FROM water WHERE date = ? ORDER BY time", (day.isoformat(),)),
@@ -305,7 +378,8 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/api/routine":
                 r = payload["routine"]
                 title = r["title"].strip()
-                exercises = [{"title": e["title"].strip(), "sets": [{"weight_kg": float(s["weight_kg"])} for s in e["sets"]]}
+                exercises = [{"title": e["title"].strip(), "sets": [{"weight_kg": float(s["weight_kg"])} for s in e["sets"]],
+                              **({"notes": e["notes"]} if e.get("notes") else {})}
                              for e in r["exercises"] if e["title"].strip()]
                 if not title or not exercises or any(not e["sets"] for e in exercises):
                     raise ValueError("a routine needs a name and at least one exercise with sets")
@@ -329,14 +403,41 @@ class Handler(BaseHTTPRequestHandler):
                         if s.get("reps") not in (None, "")]
                 if not w["title"].strip() or not sets:
                     raise ValueError("a workout needs a name and at least one set with reps")
-                wid, now = f"m-{time.time_ns()}", datetime.now().strftime("%H:%M:%S")
+                now = f"{day}T{datetime.now().strftime('%H:%M:%S')}"
+                start, end = w.get("start_time") or now, w.get("end_time") or now   # live sessions send both
+                if datetime.fromisoformat(end) < datetime.fromisoformat(start):
+                    raise ValueError("a workout can't end before it starts")
+                wid = f"m-{time.time_ns()}"
                 with connect() as conn:
                     conn.execute("INSERT INTO workouts (id, title, routine_id, start_time, end_time, local_date, description) "
-                                 "VALUES (?, ?, NULL, ?, ?, ?, ?)",
-                                 (wid, w["title"].strip(), f"{day}T{now}", f"{day}T{now}", day, (w.get("note") or "").strip() or None))
+                                 "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                                 (wid, w["title"].strip(), w.get("routine_id"), start, end, day, (w.get("note") or "").strip() or None))
                     conn.executemany("INSERT INTO sets VALUES (?, ?, ?, NULL, ?, 'normal', ?, ?)",
                                      [(wid, ei, t, si, kg, reps) for ei, t, si, kg, reps in sets])
                 return self.send_json({"ok": True})
+            if url.path == "/api/meal":
+                m = payload["meal"]
+                name, kcal, protein = m["name"].strip(), float(m["kcal"]), float(m["protein"])
+                if not name or kcal < 0 or protein < 0:
+                    raise ValueError("a saved meal needs a name and kcal/protein of 0 or more")
+                with connect() as conn:
+                    conn.execute("INSERT INTO meals (name, kcal, protein) VALUES (?, ?, ?) "
+                                 "ON CONFLICT(name) DO UPDATE SET kcal = excluded.kcal, protein = excluded.protein",
+                                 (name, kcal, protein))
+                return self.send_json({"ok": True})
+            if url.path == "/api/delete_meal":
+                with connect() as conn:
+                    conn.execute("DELETE FROM meals WHERE id = ?", (payload["id"],))
+                return self.send_json({"ok": True})
+            if url.path == "/api/food_ai":
+                with connect() as conn:
+                    key = settings(conn).get("gemini_api_key")
+                    meals = rows(conn, "SELECT * FROM meals")
+                if not key:
+                    raise ValueError("add your Gemini API key in Settings first")
+                if not (payload.get("text") or "").strip() and not payload.get("image"):
+                    raise ValueError("send a photo or a description")
+                return self.send_json({"items": gemini_food(key, (payload.get("text") or "").strip(), payload.get("image"), meals)})
             if url.path == "/api/delete_workout":
                 with connect() as conn:
                     conn.execute("DELETE FROM sets WHERE workout_id = ?", (payload["id"],))

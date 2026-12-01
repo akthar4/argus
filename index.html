@@ -71,7 +71,7 @@ details.more[open]>summary::after{transform:rotate(-135deg)}
 .more-body{padding:0 18px 16px}
 .more-body h3{font:600 14px var(--display);margin:0 0 4px}
 /* summary strip */
-.summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:14px;padding:16px 18px}
+.summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:14px;padding:16px 18px}
 .summary div{background:var(--raise);border-radius:12px;padding:12px 14px}
 .summary b{display:block;font:600 26px/1.1 var(--display)}
 .summary span{color:var(--soft);font-size:12.5px}
@@ -122,6 +122,32 @@ label.small{display:inline-flex;flex-direction:column;gap:4px;max-width:100%}
 label.small>input{max-width:100%}
 .wset{white-space:nowrap}
 main>*,.more,.card{min-width:0}
+/* live workout */
+.lex{border-top:1px solid var(--line);padding:14px 0 10px}
+.lex:first-of-type{border-top:0}
+.lex h3{margin:0 0 2px}
+.lex>input{width:100%;margin-bottom:4px}
+.lset{display:grid;grid-template-columns:18px minmax(0,1fr) auto minmax(0,1fr) 46px;gap:8px;align-items:center;margin-top:8px}
+.lset input{width:100%}
+.lset.done input{border-color:color-mix(in srgb,var(--accent) 60%,var(--line));background:color-mix(in srgb,var(--accent) 12%,var(--raise))}
+.tick{height:40px;border-radius:10px;border:1px solid var(--line);background:var(--raise);color:var(--soft);font-size:17px;cursor:pointer}
+.tick[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+button.btn.small{padding:5px 12px;font-size:12.5px;margin-top:10px}
+#rest{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);display:flex;align-items:center;gap:12px;background:var(--card);border:1px solid var(--accent);border-radius:99px;padding:8px 10px 8px 18px;box-shadow:0 8px 24px rgba(0,0,0,.4);z-index:20}
+#rest[hidden]{display:none}
+#rest b{font:600 20px var(--display);font-variant-numeric:tabular-nums;min-width:52px}
+#rest button{border:1px solid var(--line);background:var(--raise);color:var(--ink);border-radius:99px;padding:6px 12px;cursor:pointer;font:500 13px var(--body)}
+/* food */
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+.chip{border:1px solid var(--line);background:var(--raise);color:var(--ink);border-radius:99px;padding:6px 12px;cursor:pointer;font:500 13px var(--body)}
+.chip:hover{border-color:var(--accent)}
+.draft{margin:10px 0;padding:12px;border:1px solid var(--line);border-radius:12px}
+.ditem{padding:10px 0;border-bottom:1px solid var(--line)}
+.ditem>input{width:100%}
+.drow{display:grid;grid-template-columns:minmax(0,150px) minmax(0,150px) auto auto;gap:8px;align-items:end;margin:8px 0 4px}
+.drow input:not([type=checkbox]){width:100%}
+label.small.chk{flex-direction:row;align-items:center;padding-bottom:10px}
+.filebtn.photo{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
 .setup ol{margin:0 0 12px;padding-left:20px;line-height:1.8}
 .exhead,.exrow{display:grid;grid-template-columns:1.4fr 1fr;gap:8px;margin-top:6px}
 .exhead{font-size:12px;color:var(--soft);margin-top:12px}
@@ -195,10 +221,13 @@ button.btn:hover{transform:translateY(-1px);box-shadow:0 4px 14px color-mix(in s
   #tabs button{flex-direction:column;gap:2px;font-size:10.5px;padding:6px 4px}
   .topbar{padding:16px 16px 4px}.topbar h1{font-size:19px}
   main{padding:12px 16px 90px}
+  .toast{bottom:84px}
+  #rest{bottom:76px}
 }
 </style>
 </head>
 <body>
+<div id="rest" hidden role="timer" aria-live="off"><span>Rest</span><b id="restleft"></b><button data-live="rest30">+30s</button><button data-live="restskip">Skip</button></div>
 <div class="app">
   <aside>
     <div class="brand"><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><circle cx="13" cy="13" r="12" fill="var(--accent)"/><circle cx="13" cy="13" r="8" fill="var(--side)"/><circle cx="13" cy="13" r="4.5" fill="var(--accent)"/></svg>Argus</div>
@@ -232,7 +261,7 @@ const ICONS = (() => {
   };
 })();
 const TABS = ["Home", "Workouts", "Nutrition", "Body", "Plan", "Settings"];
-let editBlock = null, logRoutine = null;
+let editBlock = null, foodDraft = null, foodBusy = false, suggestions = [];
 let S = null, tab = "Home", layoutIdx = null, day = null, logOpen = null;
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -352,6 +381,7 @@ const foodForm = `<form class="row" id="foodForm">
   <input name="item" placeholder="What you ate" required style="flex:2 1 160px">
   <input name="kcal" type="number" step="any" placeholder="kcal" required style="width:80px">
   <input name="protein" type="number" step="any" placeholder="Protein g" required style="width:100px">
+  <label class="small" style="flex-direction:row;align-items:center"><input type="checkbox" name="save"> Save meal</label>
   <button class="btn">Add food</button></form>`;
 function routineTable(r) {
   return `<table><thead><tr><th>Exercise</th><th class="num">Set 1</th><th class="num">Set 2</th></tr></thead><tbody>
@@ -387,7 +417,7 @@ function viewHome() {
   const monday = addDays(d, -wd);
   const lastW = S.body.find(b => b.weight != null), lastWorkout = S.workouts[0];
   const panels = {
-    food: foodForm,
+    food: foodPanel(),
     water: `<div class="quick">${[250, 500, 945].map(ml => `<button class="btn ghost" data-water="${ml}">+${ml} ml</button>`).join("")}
       <form id="waterForm" style="display:flex;gap:8px"><input name="ml" type="number" min="1" placeholder="Other ml" required style="width:110px"><button class="btn">Add water</button></form></div>`,
   };
@@ -435,7 +465,8 @@ function viewHome() {
       })() : `<div class="cardhead"><h2>${session ? esc(session) : "Gym"}</h2><span class="chipsel">${session ? "Target weights" : ""}</span></div>
       ${routine ? `<table><thead><tr><th>#</th><th>Exercise</th><th class="num">Set 1</th><th class="num">Set 2</th></tr></thead><tbody>
         ${routine.exercises.map((e, i) => `<tr><td class="muted">${i + 1}</td><td>${esc(e.title)}</td>${e.sets.map(s => `<td class="num">${s.weight_kg} kg</td>`).join("")}</tr>`).join("")}
-        </tbody></table><p class="chartnote">Every set to failure in 6–8 reps.</p>`
+        </tbody></table><p class="chartnote">Every set to failure in 6–8 reps.</p>
+        ${isToday ? `<button class="btn" data-start="${esc(session)}">${live ? "Resume workout" : `Start ${esc(session)}`}</button>` : ""}`
         : session ? `<p class="muted">${esc(session)} has no exercises yet. Add a routine called "${esc(session)}" in Settings.</p>`
         : `<p class="muted">No lifting today.${blocks.some(b => b[5] !== "class") ? ` Still on: ${blocks.filter(b => b[5] !== "class").map(b => esc(b[3])).join(", ")}.` : ""}</p>`}`}
     </section>
@@ -455,7 +486,7 @@ function viewHome() {
         ${[...S.food.map(f => ({...f, k: "food"})), ...S.water.map(w => ({...w, k: "water"}))].sort((a, b) => a.time.localeCompare(b.time)).map(e => e.k === "food"
           ? `<tr><td class="muted">${esc(e.time)}</td><td>${esc(e.item)}</td><td class="num">${fmt(e.kcal)} kcal<br><span class="muted">${fmt(e.protein, 1)} g</span></td><td><button class="x" aria-label="Delete" data-del="food:${e.id}">×</button></td></tr>`
           : `<tr><td class="muted">${esc(e.time)}</td><td>Water</td><td class="num">${e.ml} ml</td><td><button class="x" aria-label="Delete" data-del="water:${e.id}">×</button></td></tr>`).join("")
-          || `<tr><td class="muted">Nothing logged yet. Send it to Claude or use + Log food.</td></tr>`}</tbody></table>`)}
+          || `<tr><td class="muted">Nothing logged yet. Use + Log food or + Log water.</td></tr>`}</tbody></table>`)}
   </div>`;
 }
 
@@ -467,7 +498,9 @@ function viewWorkouts() {
     Object.entries(byEx).forEach(([ex, sets]) => (latest[ex] ??= []).push({date: w.local_date, title: w.title, sets: sets.filter(s => s.type !== "warmup")}));
   });
   const plan = {};
-  S.routines.forEach(r => r.exercises.forEach(e => (plan[e.title] ??= []).push({routine: r.title, sets: e.sets.map(s => s.weight_kg)})));
+  S.routines.forEach(r => r.exercises.forEach(e => (plan[e.title] ??= []).push({routine: r.title, id: r.id, sets: e.sets.map(s => s.weight_kg)})));
+  const step = S.settings.weight_step;
+  suggestions = [];
   const current = Object.entries(latest).filter(([ex]) => plan[ex]);
   const counts = {"Add weight": 0, "Keep, chase 8": 0, "Drop a step": 0, "Planned": 0};
   const rows = current.map(([ex, hist]) => {
@@ -476,22 +509,31 @@ function viewWorkouts() {
     let [v, cls] = verdict(last.sets);
     // routine already raised since that session (every set >= last time, at least one higher)
     const raised = p.sets.length === lw.length && p.sets.every((w, i) => w >= lw[i]) && p.sets.some((w, i) => w > lw[i]);
-    if (raised) [v, cls] = ["Planned", "p-mute"];
+    // per set: 8+ reps -> add a step, under 6 -> drop a step, otherwise keep what you lifted
+    const sug = last.sets.map(s => Math.round((s.reps >= 8 ? s.weight_kg + step : s.reps < 6 ? Math.max(0, s.weight_kg - step) : s.weight_kg) * 100) / 100);
+    const next = p.sets.map((w, i) => i < sug.length ? sug[i] : w);
+    const change = !raised && next.some((w, i) => w !== p.sets[i]);
+    if (change) suggestions.push({rid: p.id, ex, weights: next});
+    else if (raised || v !== "Keep, chase 8") [v, cls] = ["Planned", "p-mute"];   // routine already holds the right weights
     counts[v]++;
     return `<tr><td>${esc(ex)}<div class="muted small">${esc(plan[ex].map(x => x.routine).join(", "))}</div></td>
       <td class="num muted">${last.sets.map(s => `${s.weight_kg}×${s.reps}`).join(", ")}</td>
-      <td class="num">${p.sets.join(" / ")} kg${plan[ex].length > 1 ? `<div class="muted small">${esc(p.routine)}</div>` : ""}</td><td><span class="pill ${cls}">${v === "Planned" ? "Set in routine" : v}</span></td></tr>`;
+      <td class="num">${p.sets.join(" / ")} kg${plan[ex].length > 1 ? `<div class="muted small">${esc(p.routine)}</div>` : ""}</td>
+      <td class="num">${change ? `<b>${next.join(" / ")} kg</b>` : `<span class="muted">no change</span>`}</td><td><span class="pill ${cls}">${v === "Planned" ? "Set in routine" : v}</span></td></tr>`;
   }).join("");
   return `
+  ${live ? liveCard() : ""}
   <section class="summary">
     <div><b>${counts["Add weight"]}</b><span>need more weight in the routine</span></div>
     <div><b>${counts["Keep, chase 8"]}</b><span>keep the weight, chase 8 reps</span></div>
     <div><b>${counts["Planned"]}</b><span>already set to new weights</span></div>
     <div><b>${counts["Drop a step"]}</b><span>too heavy, drop a step</span></div>
   </section>
-  ${workoutLogCard()}
-  <div class="card"><h2>Next session</h2><p class="chartnote" style="margin:-8px 0 10px">"Need more weight" means you hit 8 on every set but the routine still has the old weight. Raise it in Settings → Routines.</p>
-    <div class="tscroll"><table><thead><tr><th>Exercise</th><th class="num">Last time (kg × reps)</th><th class="num">Routine now</th><th>Status</th></tr></thead><tbody>${rows || `<tr><td class="muted" colspan="4">No workouts yet.</td></tr>`}</tbody></table></div>
+  ${live ? "" : workoutStartCard()}
+  <div class="card"><div class="cardhead"><h2>Next session</h2>
+      ${suggestions.length ? `<button class="btn" data-apply>Apply ${suggestions.length} suggested change${suggestions.length > 1 ? "s" : ""}</button>` : ""}</div>
+    <p class="chartnote" style="margin:-4px 0 10px">Suggested: each set goes up ${step} kg if you got 8+ reps and down ${step} kg if you got under 6. Applying updates your routines; you can still edit them in Settings.</p>
+    <div class="tscroll"><table><thead><tr><th>Exercise</th><th class="num">Last time (kg × reps)</th><th class="num">Routine now</th><th class="num">Suggested</th><th>Status</th></tr></thead><tbody>${rows || `<tr><td class="muted" colspan="5">No workouts yet.</td></tr>`}</tbody></table></div>
   </div>
   <div class="stack">
     ${more("Strength trend charts", `<p class="chartnote" style="margin:0 0 14px">Estimated 1-rep max from your best set each session. A rising line means you're getting stronger.</p>
@@ -530,6 +572,10 @@ function viewNutrition() {
         <td class="num">${x.kcal ? `<span class="pill ${cls(x.kcal, st.kcal_target)}">${fmt(x.kcal)}</span>` : "–"}</td>
         <td class="num">${x.protein ? `<span class="pill ${cls(x.protein, st.protein_target)}">${fmt(x.protein, 1)} g</span>` : "–"}</td>
         <td class="num">${x.water_ml ? `<span class="pill ${cls(x.water_ml, st.water_target_ml)}">${fmt(x.water_ml / 1000, 2)} L</span>` : "–"}</td></tr>`).join("")}</tbody></table>`)}
+    ${more(`Saved meals <span class="count">${S.meals.length}</span>`, S.meals.length ? `<table><thead><tr><th>Meal</th><th class="num">kcal</th><th class="num">Protein</th><th></th></tr></thead><tbody>
+      ${S.meals.map(m => `<tr><td>${esc(m.name)}</td><td class="num">${fmt(m.kcal)}</td><td class="num">${fmt(m.protein, 1)} g</td><td><button class="x" aria-label="Delete saved meal" data-delmeal="${m.id}">×</button></td></tr>`).join("")}</tbody></table>
+      <p class="chartnote">Tap a saved meal under + Log food on Home to log it in one go. Photos of a saved meal use these numbers instead of a guess.</p>`
+      : `<p class="muted small" style="margin:0">None yet. Tick "Save" when you log food to reuse it.</p>`)}
     <p class="muted small" style="margin:4px 2px">Change your goals in Settings. Steady weekly weight means the calories are right.</p>
   </div>`;
 }
@@ -633,6 +679,21 @@ function viewSettings() {
       <label class="small">Water (ml)<br><input name="water_target_ml" type="number" min="1" required value="${st.water_target_ml}" style="width:110px"></label>
       <button class="btn" style="align-self:end">Save</button></form></div>
 
+  <div class="card"><h2>Training</h2>
+    <form class="row" id="trainingForm">
+      <label class="small">Weight step (kg)<input name="weight_step" type="number" step="any" min="0.25" required value="${st.weight_step}" style="width:120px"></label>
+      <label class="small">Rest timer (seconds)<input name="rest_seconds" type="number" min="10" step="5" required value="${st.rest_seconds}" style="width:140px"></label>
+      <button class="btn" style="align-self:end">Save</button></form>
+    <p class="chartnote">The step is how much suggestions add or drop. The rest timer starts each time you tick a set.</p></div>
+
+  <div class="card"><h2>Food photos</h2>
+    <p class="small" style="margin:0 0 10px">${st.gemini_ready ? "Connected. + Log food on Home shows a Photo button." : "Not set up. Get a free key at aistudio.google.com/apikey and paste it here."}</p>
+    <form class="row" id="geminiForm">
+      <input name="key" type="password" autocomplete="off" placeholder="${st.gemini_ready ? "Paste a new key to replace it" : "Gemini API key"}" required style="flex:1 1 240px">
+      <button class="btn">Save key</button>
+      ${st.gemini_ready ? `<button type="button" class="btn ghost" data-clearkey>Remove key</button>` : ""}</form>
+    <p class="chartnote">Only the photo or food description is sent to Google, never your name, weight or scans. On Google's free tier, people at Google may read what you send, so only send food. The key stays on this PC.</p></div>
+
   <div class="card"><div class="cardhead"><h2>Timetable</h2>
       <div class="row" style="margin:0"><label class="btn ghost filebtn">Upload CSV<input type="file" id="csvFile" accept=".csv,text/csv" hidden></label>
       <button class="btn ghost" data-csv-download>${blocks.length ? "Download as CSV" : "Download CSV template"}</button></div></div>
@@ -699,24 +760,154 @@ function parseTimetableCSV(text) {
   });
 }
 
-/* ---------- manual workout logging ---------- */
-function workoutLogCard() {
+/* ---------- live workout ---------- */
+const LIVE_KEY = "argus.live";
+let live = (() => { try { return JSON.parse(localStorage.getItem(LIVE_KEY)); } catch { return null; } })();
+function saveLive() { try { live ? localStorage.setItem(LIVE_KEY, JSON.stringify(live)) : localStorage.removeItem(LIVE_KEY); } catch { /* storage blocked: session lives until the page closes */ } }
+const blankSet = kg => ({kg, reps: "", done: false});
+function lastSets(title) {
+  for (const w of S.workouts) { const ss = w.sets.filter(s => s.exercise === title && s.type !== "warmup"); if (ss.length) return ss; }
+  return null;
+}
+function startLive(title, date) {
+  if (live && !confirm("A workout is already in progress. Discard it and start this one?")) { tab = "Workouts"; history.replaceState(null, "", "#Workouts"); return render(); }
+  const r = S.routines.find(x => x.title === title);
+  live = {date, title: r ? r.title : "", routine_id: r ? r.id : null, started: date === todayISO() ? Date.now() : null, note: "", restEnd: null,
+    exercises: r ? r.exercises.map(e => ({title: e.title, fixed: true, sets: e.sets.map(s => blankSet(s.weight_kg))}))
+                 : [{title: "", fixed: false, sets: [blankSet("")]}]};
+  saveLive(); tab = "Workouts"; history.replaceState(null, "", "#Workouts"); render();
+}
+const clock = s => `${s >= 3600 ? Math.floor(s / 3600) + ":" : ""}${String(Math.floor(s / 60) % 60).padStart(s >= 3600 ? 2 : 1, "0")}:${String(s % 60).padStart(2, "0")}`;
+const elapsed = () => clock(Math.floor((Date.now() - live.started) / 1000));
+function workoutStartCard() {
   const {session} = dayInfo(S.date);
-  const pick = logRoutine ?? (session && S.routines.some(r => r.title === session) ? session : (S.routines[0]?.title ?? ""));
-  const r = S.routines.find(x => x.title === pick);
-  const exs = r ? r.exercises : [{title: "", sets: [{weight_kg: ""}, {weight_kg: ""}]}];
-  return more(`Log a workout`, `<form id="workoutForm">
-    <div class="row" style="margin-top:0">
-      <label class="small">Routine<br><select id="logRoutine">${S.routines.map(x => `<option ${x.title === pick ? "selected" : ""}>${esc(x.title)}</option>`).join("")}<option value="" ${r ? "" : "selected"}>Other</option></select></label>
-      <label class="small">Name<br><input name="title" required value="${esc(r ? r.title : "")}" placeholder="e.g. Push day" style="width:160px"></label>
-      <label class="small">Gym or note<br><input name="note" placeholder="Optional" style="width:180px"></label>
-    </div>
-    <div class="tscroll"><table style="margin-top:10px"><thead><tr><th>Exercise</th>${exs[0].sets.map((_, i) => `<th>Set ${i + 1} (kg × reps)</th>`).join("")}</tr></thead><tbody>
-      ${exs.map(e => `<tr class="wex"><td><input name="ex" value="${esc(e.title)}" placeholder="Exercise" style="width:100%"></td>
-        ${e.sets.map(s => `<td class="wset"><input name="kg" type="number" step="any" value="${s.weight_kg}" style="width:72px"> × <input name="reps" type="number" min="0" placeholder="reps" style="width:64px"></td>`).join("")}</tr>`).join("")}
-    </tbody></table></div>
-    <div class="row"><button class="btn">Save workout for ${shortDate(S.date)}</button></div>
-    <p class="chartnote">Weights come from the routine. Fill in your reps; sets left without reps are skipped.</p></form>`, true);
+  const pick = session && S.routines.some(r => r.title === session) ? session : (S.routines[0]?.title ?? "");
+  return `<div class="card"><h2>Start a workout</h2>
+    <form class="row" id="startForm" style="margin-top:0">
+      <label class="small">Routine<select name="routine">${S.routines.map(x => `<option ${x.title === pick ? "selected" : ""}>${esc(x.title)}</option>`).join("")}<option value="" ${pick ? "" : "selected"}>Other</option></select></label>
+      <label class="small">Date<input name="date" type="date" required value="${todayISO()}" max="${todayISO()}"></label>
+      <button class="btn" style="align-self:end">Start</button></form>
+    <p class="chartnote">Today runs a timed session with a rest timer after each set. Pick an earlier date to fill in a workout you already did.</p></div>`;
+}
+function liveCard() {
+  const L = live;
+  return `<div class="card"><div class="cardhead"><h2>${L.title ? esc(L.title) : "Workout"} <span class="count"${L.started ? ' id="elapsed"' : ""}>${L.started ? elapsed() : shortDate(L.date)}</span></h2>
+      <div class="row" style="margin:0"><button class="btn ghost" data-live="discard">Discard</button><button class="btn" data-live="finish">Finish</button></div></div>
+    ${L.routine_id ? "" : `<input data-lf="title" value="${esc(L.title)}" placeholder="Workout name, e.g. Push day" style="width:100%">`}
+    ${L.exercises.map((e, xi) => { const last = e.title && lastSets(e.title); return `<div class="lex">
+      ${e.fixed ? `<h3>${esc(e.title)}</h3>` : `<input data-lx="${xi}" data-lf="ex" value="${esc(e.title)}" placeholder="Exercise name">`}
+      ${last ? `<p class="muted small" style="margin:0">Last time: ${last.map(s => `${s.weight_kg}×${s.reps}`).join(", ")}</p>` : ""}
+      ${e.sets.map((s, si) => `<div class="lset${s.done ? " done" : ""}"><span class="muted small">${si + 1}</span>
+        <input type="number" step="any" min="0" inputmode="decimal" data-lx="${xi}" data-ls="${si}" data-lf="kg" value="${esc(s.kg)}" aria-label="Set ${si + 1} kg">
+        <span class="muted small">kg ×</span>
+        <input type="number" min="0" inputmode="numeric" data-lx="${xi}" data-ls="${si}" data-lf="reps" value="${esc(s.reps)}" placeholder="reps" aria-label="Set ${si + 1} reps">
+        <button class="tick" data-live="tick" data-lx="${xi}" data-ls="${si}" aria-pressed="${s.done}" aria-label="Set ${si + 1} done">✓</button></div>`).join("")}
+      <button class="btn ghost small" data-live="addset" data-lx="${xi}">+ Set</button></div>`; }).join("")}
+    <div class="row"><button class="btn ghost" data-live="addex">+ Add exercise</button>
+      <input data-lf="note" value="${esc(L.note)}" placeholder="Gym or note (optional)" style="flex:1 1 180px"></div></div>`;
+}
+const localISO = ms => { const d = new Date(ms); return `${d.toLocaleDateString("en-CA")}T${d.toTimeString().slice(0, 8)}`; };
+async function liveAction(b) {
+  const a = b.dataset.live, xi = +b.dataset.lx, si = +b.dataset.ls;
+  if (!live) return;
+  if (a === "finish") return finishLive();
+  if (a === "tick") {
+    const s = live.exercises[xi].sets[si];
+    if (!s.done && (s.kg === "" || s.reps === "")) {
+      toast("Enter the kg and reps first");
+      return document.querySelector(`[data-lx="${xi}"][data-ls="${si}"][data-lf="${s.kg === "" ? "kg" : "reps"}"]`)?.focus();
+    }
+    s.done = !s.done;
+    if (s.done && live.started) live.restEnd = Date.now() + S.settings.rest_seconds * 1000;
+  }
+  if (a === "addset") { const ss = live.exercises[xi].sets; ss.push(blankSet(ss.length ? ss[ss.length - 1].kg : "")); }
+  if (a === "addex") live.exercises.push({title: "", fixed: false, sets: [blankSet("")]});
+  if (a === "rest30") live.restEnd += 30000;
+  if (a === "restskip") live.restEnd = null;
+  if (a === "discard") { if (!confirm("Discard this workout? Nothing will be saved.")) return; live = null; }
+  saveLive(); tickLive();
+  if (!a.startsWith("rest")) render();
+}
+async function finishLive() {
+  const exercises = live.exercises.filter(e => e.title.trim())
+    .map(e => ({title: e.title.trim(), sets: e.sets.filter(s => s.reps !== "").map(s => ({weight_kg: +s.kg || 0, reps: s.reps}))}))
+    .filter(e => e.sets.length);
+  const skipped = live.exercises.flatMap(e => e.sets).filter(s => s.reps === "").length;
+  if (skipped && !confirm(`${skipped} set${skipped > 1 ? "s have" : " has"} no reps and will be left out. Finish anyway?`)) return;
+  try {
+    await api("/api/workout", {workout: {date: live.date, title: live.title.trim() || "Workout", note: live.note, routine_id: live.routine_id,
+      ...(live.started ? {start_time: localISO(live.started), end_time: localISO(Date.now())} : {}), exercises}});
+    live = null; saveLive(); tickLive(); toast("Workout saved"); await load();
+  } catch (err) { toast("Error: " + err.message); }
+}
+function tickLive() {
+  const el = document.getElementById("elapsed");
+  if (el && live?.started) el.textContent = elapsed();
+  const left = live?.restEnd ? Math.ceil((live.restEnd - Date.now()) / 1000) : 0;
+  if (live?.restEnd && left <= 0) { live.restEnd = null; saveLive(); navigator.vibrate?.([200, 100, 200]); toast("Rest over"); }
+  $("#rest").hidden = !(left > 0);
+  if (left > 0) $("#restleft").textContent = clock(left);
+}
+async function applySuggestions() {
+  const byRoutine = {};
+  suggestions.forEach(s => (byRoutine[s.rid] ??= []).push(s));
+  for (const [rid, list] of Object.entries(byRoutine)) {
+    const r = S.routines.find(x => x.id === rid);
+    const exercises = r.exercises.map(e => { const s = list.find(x => x.ex === e.title); return s ? {...e, sets: s.weights.map(w => ({weight_kg: w}))} : e; });
+    await api("/api/routine", {routine: {id: r.id, title: r.title, exercises}});
+  }
+}
+
+/* ---------- food: saved meals, photos, descriptions ---------- */
+function foodPanel() {
+  const ai = S.settings.gemini_ready;
+  return `${ai ? `<div class="row" style="margin-top:0">
+      <label class="btn filebtn photo">Photo<input type="file" id="foodPhoto" accept="image/*" hidden></label>
+      <form class="row" id="foodAiForm" style="margin:0;flex:1 1 260px"><input name="text" placeholder="Or describe it, e.g. chicken rice and teh peng" style="flex:1 1 180px"><button class="btn ghost">Estimate</button></form></div>` : ""}
+    ${foodBusy ? `<p class="muted" role="status">Reading your food…</p>` : ""}
+    ${foodDraft ? draftTable() : ""}
+    ${S.meals.length ? `<div class="chips">${S.meals.map(m => `<button class="chip" data-meal="${m.id}">${esc(m.name)} <span class="muted">${fmt(m.kcal)} kcal</span></button>`).join("")}</div>` : ""}
+    ${foodForm}
+    ${ai ? "" : `<p class="chartnote">Add a Gemini key in Settings to log food from a photo.</p>`}`;
+}
+function draftTable() {
+  return `<div class="draft">${foodDraft.map((it, i) => `<div class="ditem">
+      <input data-df="item" data-di="${i}" value="${esc(it.item)}" aria-label="Food name">
+      <div class="drow">
+        <label class="small">kcal<input type="number" min="0" data-df="kcal" data-di="${i}" value="${it.kcal}"></label>
+        <label class="small">Protein g<input type="number" min="0" step="any" data-df="protein" data-di="${i}" value="${it.protein}"></label>
+        <label class="small chk"><input type="checkbox" data-df="save" data-di="${i}" ${it.save ? "checked" : ""}> Save meal</label>
+        <button class="x" data-dropdraft="${i}" aria-label="Remove ${esc(it.item)}">×</button></div>
+      <div class="small ${it.source === "saved" ? "" : "muted"}">${it.source === "saved" ? "Your saved meal" : "Estimate, check it"}${it.servings !== 1 ? `, ${it.servings} servings` : ""}</div></div>`).join("")}
+    <div class="row"><button class="btn" data-draft="log">Log ${foodDraft.length} item${foodDraft.length > 1 ? "s" : ""}</button><button class="btn ghost" data-draft="cancel">Cancel</button></div></div>`;
+}
+async function photoToJpeg(file) {
+  const url = URL.createObjectURL(file), img = new Image();
+  img.src = url;
+  try { await img.decode(); } catch { throw new Error("This photo can't be read. Try a JPEG or PNG."); } finally { URL.revokeObjectURL(url); }
+  const k = Math.min(1, 1024 / Math.max(img.naturalWidth, img.naturalHeight));
+  const c = document.createElement("canvas");
+  c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+  c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+  return c.toDataURL("image/jpeg", 0.8).split(",")[1];
+}
+async function askFood(payload) {
+  foodBusy = true; foodDraft = null; render();
+  try {
+    const {items} = await api("/api/food_ai", payload);
+    foodDraft = items.map(it => ({...it, save: false}));
+    if (!items.length) { foodDraft = null; toast("No food found. Try again or type it in."); }
+  } catch (err) { toast("Error: " + err.message); }
+  finally { foodBusy = false; render(); }
+}
+async function logDraft() {
+  for (const it of foodDraft) {
+    if (!it.item.trim() || it.kcal === "" || it.protein === "") throw new Error("Every item needs a name, kcal and protein");
+  }
+  for (const it of foodDraft) {
+    await api("/api/add", {table: "food", record: {date: S.date, time: nowHM(), item: it.item.trim(), kcal: +it.kcal, protein: +it.protein}});
+    if (it.save) await api("/api/meal", {meal: {name: it.item.trim(), kcal: +it.kcal / (it.servings || 1), protein: +it.protein / (it.servings || 1)}});
+  }
 }
 
 const VIEWS = {Home: viewHome, Workouts: viewWorkouts, Nutrition: viewNutrition, Body: viewBody, Plan: viewPlan, Settings: viewSettings};
@@ -731,6 +922,21 @@ function render() {
   document.querySelectorAll("details.more").forEach(d => { if (open.has(d.dataset.k)) d.open = true; });
 }
 document.addEventListener("click", e => {
+  const lv = e.target.closest("[data-live]");
+  if (lv) return liveAction(lv);
+  const f = e.target.closest("[data-start],[data-apply],[data-meal],[data-delmeal],[data-draft],[data-dropdraft],[data-clearkey]");
+  if (f) {
+    const run = (p, msg) => p.then(() => { if (msg) toast(msg); return load(); }).catch(err => toast("Error: " + err.message));
+    if (f.dataset.start) startLive(f.dataset.start, todayISO());
+    if (f.dataset.apply != null) run(applySuggestions(), "Routines updated");
+    if (f.dataset.meal) { const m = S.meals.find(x => x.id === +f.dataset.meal); add("food", {date: S.date, time: nowHM(), item: m.name, kcal: m.kcal, protein: m.protein}, `${m.name} logged`); }
+    if (f.dataset.delmeal && confirm("Delete this saved meal? Food already logged stays.")) run(api("/api/delete_meal", {id: +f.dataset.delmeal}), "Saved meal deleted");
+    if (f.dataset.dropdraft) { foodDraft.splice(+f.dataset.dropdraft, 1); if (!foodDraft.length) foodDraft = null; render(); }
+    if (f.dataset.draft === "cancel") { foodDraft = null; render(); }
+    if (f.dataset.draft === "log") run(logDraft().then(() => { foodDraft = null; }), "Food logged");
+    if (f.dataset.clearkey != null && confirm("Remove the Gemini key? Photo logging turns off.")) run(api("/api/settings", {gemini_api_key: ""}), "Key removed");
+    return;
+  }
   const x = e.target.closest("[data-delworkout],[data-delroutine],[data-delblock],[data-editblock],[data-addrow],[data-csv-download]");
   if (x) {
     const run = p => p.then(() => load()).catch(err => toast("Error: " + err.message));
@@ -756,7 +962,9 @@ document.addEventListener("click", e => {
   if (t.dataset.log) { logOpen = logOpen === t.dataset.log ? null : t.dataset.log; render(); document.querySelector(".logpanel input")?.focus(); }
 });
 document.addEventListener("change", async e => {
-  if (e.target.id === "logRoutine") { logRoutine = e.target.value; render(); }
+  if (e.target.id === "foodPhoto" && e.target.files[0]) {
+    try { await askFood({image: await photoToJpeg(e.target.files[0])}); } catch (err) { toast("Error: " + err.message); }
+  }
   if (e.target.id === "csvFile" && e.target.files[0]) {
     try {
       const blocks = parseTimetableCSV(await e.target.files[0].text());
@@ -765,6 +973,17 @@ document.addEventListener("change", async e => {
     } catch (err) { toast("Error: " + err.message); }
     e.target.value = "";
   }
+});
+document.addEventListener("input", e => {
+  const t = e.target;
+  if (t.dataset.lf && live) {
+    const f = t.dataset.lf, ex = live.exercises[+t.dataset.lx];
+    if (f === "title" || f === "note") live[f] = t.value;
+    else if (f === "ex") ex.title = t.value;
+    else ex.sets[+t.dataset.ls][f] = t.value;
+    saveLive();
+  }
+  if (t.dataset.df && foodDraft) foodDraft[+t.dataset.di][t.dataset.df] = t.type === "checkbox" ? t.checked : t.value;
 });
 document.addEventListener("submit", async e => {
   e.preventDefault();
@@ -788,14 +1007,13 @@ document.addEventListener("submit", async e => {
       await api("/api/routine", {routine: {id: form.dataset.id || null, title: f.title, exercises}});
       toast("Routine saved"); await load();
     }
-    if (e.target.id === "workoutForm") {
-      const exercises = [...e.target.querySelectorAll(".wex")].map(r => ({
-        title: r.querySelector("[name=ex]").value.trim(),
-        sets: [...r.querySelectorAll(".wset")].map(s => ({weight_kg: +s.querySelector("[name=kg]").value || 0, reps: s.querySelector("[name=reps]").value}))
-      })).filter(x => x.title);
-      await api("/api/workout", {workout: {date: d, title: f.title, note: f.note, exercises}});
-      logRoutine = null; toast("Workout logged"); await load();
+    if (e.target.id === "startForm") startLive(f.routine, f.date);
+    if (e.target.id === "trainingForm") {
+      await api("/api/settings", {weight_step: +f.weight_step, rest_seconds: Math.round(+f.rest_seconds)}); toast("Saved"); await load();
     }
+    if (e.target.id === "geminiForm") { await api("/api/settings", {gemini_api_key: f.key.trim()}); toast("Key saved"); await load(); }
+    if (e.target.id === "foodAiForm") await askFood({text: f.text});
+    if (e.target.id === "foodForm" && f.save) await api("/api/meal", {meal: {name: f.item.trim(), kcal: +f.kcal, protein: +f.protein}});
   } catch (err) { toast("Error: " + err.message); }
   if (e.target.id === "waterForm") add("water", {date: d, time: nowHM(), ml: +f.ml}, `+${f.ml} ml water`);
   if (e.target.id === "foodForm") add("food", {date: d, time: nowHM(), item: f.item, kcal: +f.kcal, protein: +f.protein}, "Food logged");
@@ -807,7 +1025,8 @@ window.addEventListener("hashchange", () => { const t = location.hash.slice(1); 
 $("#daylbl").onclick = () => { day = todayISO(); load(); };
 $("#prev").onclick = () => { day = addDays(day, -1); load(); };
 $("#next").onclick = () => { day = addDays(day, 1); load(); };
-const typing = () => [...document.querySelectorAll("#view input")].some(i => i === document.activeElement || (i.value && i.type !== "hidden"));
+const typing = () => foodBusy || [...document.querySelectorAll("#view input")].some(i => i === document.activeElement || (i.type !== "file" && i.value !== i.defaultValue));
+setInterval(tickLive, 1000);
 setInterval(() => { if (!typing()) load(); }, 30000);
 load();
 </script>
