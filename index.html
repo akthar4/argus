@@ -122,6 +122,9 @@ label.small{display:inline-flex;flex-direction:column;gap:4px;max-width:100%}
 label.small>input{max-width:100%}
 .wset{white-space:nowrap}
 main>*,.more,.card{min-width:0}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.pill.phone{display:none}
+@media (max-width:600px){.pill.phone{display:inline-block;margin-top:4px}.ns th:nth-child(5),.ns td:nth-child(5),.ns th:nth-child(3),.ns td:nth-child(3),.ttable th:nth-child(4),.ttable td:nth-child(4){display:none}}
 /* live workout */
 .lex{border-top:1px solid var(--line);padding:14px 0 10px}
 .lex:first-of-type{border-top:0}
@@ -358,7 +361,7 @@ function lineChart({points, unit = "", d = 1, h = 140}) {
   const line = points.map((p, i) => `${i ? "L" : "M"}${x(i)},${y(p.value)}`).join(" ");
   const last = points[n - 1];
   return `<svg class="chart" viewBox="0 0 ${W} ${h}" role="img">
-    ${[y0, (y0 + y1) / 2, y1].map(v => `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${fmt(v, 0)}</text>`).join("")}
+    ${[y0, (y0 + y1) / 2, y1].map(v => `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${fmt(v, y1 - y0 < 5 ? 1 : 0)}</text>`).join("")}
     <path d="${line}" fill="none" stroke="var(--accent)" stroke-width="2"/>
     ${points.map((p, i) => `<g><title>${p.label}: ${fmt(p.value, d)}${unit}</title><circle cx="${x(i)}" cy="${y(p.value)}" r="12" class="hit"/><circle class="m" cx="${x(i)}" cy="${y(p.value)}" r="4.5" fill="var(--accent)" stroke="var(--card)" stroke-width="2"/></g>`).join("")}
     <text class="lbl" x="${x(n - 1)}" y="${y(last.value) - 10}" text-anchor="${n > 1 ? "end" : "middle"}">${fmt(last.value, d)}${unit}</text>
@@ -509,14 +512,14 @@ function viewWorkouts() {
     let [v, cls] = verdict(last.sets);
     // routine already raised since that session (every set >= last time, at least one higher)
     const raised = p.sets.length === lw.length && p.sets.every((w, i) => w >= lw[i]) && p.sets.some((w, i) => w > lw[i]);
-    // per set: 8+ reps -> add a step, under 6 -> drop a step, otherwise keep what you lifted
-    const sug = last.sets.map(s => Math.round((s.reps >= 8 ? s.weight_kg + step : s.reps < 6 ? Math.max(0, s.weight_kg - step) : s.weight_kg) * 100) / 100);
+    // same rule as the status: 8+ on every set -> every set up a step; a set under 6 -> that set down a step
+    const sug = last.sets.map(s => Math.round((v === "Add weight" ? s.weight_kg + step : s.reps < 6 ? Math.max(0, s.weight_kg - step) : s.weight_kg) * 100) / 100);
     const next = p.sets.map((w, i) => i < sug.length ? sug[i] : w);
-    const change = !raised && next.some((w, i) => w !== p.sets[i]);
+    const change = !raised && v !== "Keep, chase 8" && next.some((w, i) => w !== p.sets[i]);
     if (change) suggestions.push({rid: p.id, ex, weights: next});
     else if (raised || v !== "Keep, chase 8") [v, cls] = ["Planned", "p-mute"];   // routine already holds the right weights
     counts[v]++;
-    return `<tr><td>${esc(ex)}<div class="muted small">${esc(plan[ex].map(x => x.routine).join(", "))}</div></td>
+    return `<tr><td>${esc(ex)}<div class="muted small">${esc(plan[ex].map(x => x.routine).join(", "))}</div><span class="pill ${cls} phone">${v === "Planned" ? "Set in routine" : v}</span></td>
       <td class="num muted">${last.sets.map(s => `${s.weight_kg}×${s.reps}`).join(", ")}</td>
       <td class="num">${p.sets.join(" / ")} kg${plan[ex].length > 1 ? `<div class="muted small">${esc(p.routine)}</div>` : ""}</td>
       <td class="num">${change ? `<b>${next.join(" / ")} kg</b>` : `<span class="muted">no change</span>`}</td><td><span class="pill ${cls}">${v === "Planned" ? "Set in routine" : v}</span></td></tr>`;
@@ -530,10 +533,10 @@ function viewWorkouts() {
     <div><b>${counts["Drop a step"]}</b><span>too heavy, drop a step</span></div>
   </section>
   ${live ? "" : workoutStartCard()}
-  <div class="card"><div class="cardhead"><h2>Next session</h2>
-      ${suggestions.length ? `<button class="btn" data-apply>Apply ${suggestions.length} suggested change${suggestions.length > 1 ? "s" : ""}</button>` : ""}</div>
-    <p class="chartnote" style="margin:-4px 0 10px">Suggested: each set goes up ${step} kg if you got 8+ reps and down ${step} kg if you got under 6. Applying updates your routines; you can still edit them in Settings.</p>
-    <div class="tscroll"><table><thead><tr><th>Exercise</th><th class="num">Last time (kg × reps)</th><th class="num">Routine now</th><th class="num">Suggested</th><th>Status</th></tr></thead><tbody>${rows || `<tr><td class="muted" colspan="5">No workouts yet.</td></tr>`}</tbody></table></div>
+  <div class="card"><h2>Next session</h2>
+    <p class="chartnote" style="margin:-4px 0 10px">Suggested: 8+ reps on every set adds ${step} kg to each set; a set under 6 reps drops ${step} kg. Apply writes the suggestions into your routines; you can still edit them in Settings.</p>
+    ${suggestions.length ? `<button class="btn" data-apply style="margin-bottom:6px">Apply ${suggestions.length} suggested change${suggestions.length > 1 ? "s" : ""}</button>` : ""}
+    <div class="tscroll"><table class="ns"><thead><tr><th>Exercise</th><th class="num">Last time<div class="muted small">kg × reps</div></th><th class="num">Routine now</th><th class="num">Suggested</th><th>Status</th></tr></thead><tbody>${rows || `<tr><td class="muted" colspan="5">No workouts yet.</td></tr>`}</tbody></table></div>
   </div>
   <div class="stack">
     ${more("Strength trend charts", `<p class="chartnote" style="margin:0 0 14px">Estimated 1-rep max from your best set each session. A rising line means you're getting stronger.</p>
@@ -561,8 +564,8 @@ function viewNutrition() {
     <div><b>${fmt(avg("water_ml") / 1000, 1)} L</b><span>water a day (goal ${fmt(st.water_target_ml / 1000, 1)} L)</span></div>
   </section>
   <div class="card"><h2>Calories, last 14 days</h2>
-    ${barChart({items: days.map(x => ({label: shortDate(x.date), value: x.kcal})), goal: st.kcal_target, unit: " kcal", W: 1080, h: 200})}
-    <p class="chartnote">Faded bars are under the goal. Hover a bar for the exact number.</p></div>
+    ${barChart({items: days.map(x => ({label: shortDate(x.date), value: x.kcal})), goal: st.kcal_target, unit: " kcal", W: innerWidth < 720 ? 520 : 1080, h: 200})}
+    <p class="chartnote">Faded bars are under the goal. On a computer, hover a bar for the exact number.</p></div>
   <div class="stack">
     ${more("Protein and water charts", `<div class="grid2">
       <div><h3>Protein</h3>${barChart({items: days.map(x => ({label: shortDate(x.date), value: x.protein})), goal: st.protein_target, unit: " g"})}</div>
@@ -603,9 +606,9 @@ function viewBody() {
       <button class="btn">Save for ${shortDate(S.date)}</button></form>
       <p class="muted small">Weekly weigh-in: weight only, same morning each week. Body scans: every 8–10 weeks.</p>`)}
     ${more("Body fat chart", lineChart({points: scans.map(b => ({label: shortDate(b.date), value: b.pbf})), unit: "%"}))}
-    ${more(`All entries <span class="count">${S.body.length}</span>`, `<table><thead><tr><th>Date</th><th class="num">Weight</th><th class="num">SMM</th><th class="num">Body fat</th><th class="num">VFA</th><th>Notes</th><th></th></tr></thead><tbody>
+    ${more(`All entries <span class="count">${S.body.length}</span>`, `<div class="tscroll"><table><thead><tr><th>Date</th><th class="num">Weight</th><th class="num">SMM</th><th class="num">Body fat</th><th class="num">VFA</th><th>Notes</th><th></th></tr></thead><tbody>
       ${S.body.map(b => `<tr><td>${shortDate(b.date)}</td><td class="num">${b.weight ?? "–"}</td><td class="num">${b.smm ?? "–"}</td><td class="num">${b.pbf != null ? b.pbf + "%" : "–"}</td>
-        <td class="num">${b.vfa ?? "–"}</td><td class="muted small">${esc(b.notes)}</td><td><button class="x" aria-label="Delete" data-del="body:${b.id}">×</button></td></tr>`).join("")}</tbody></table>`)}
+        <td class="num">${b.vfa ?? "–"}</td><td class="muted small">${esc(b.notes)}</td><td><button class="x" aria-label="Delete" data-del="body:${b.id}">×</button></td></tr>`).join("")}</tbody></table></div>`)}
   </div>`;
 }
 
@@ -695,7 +698,7 @@ function viewSettings() {
     <p class="chartnote">Only the photo or food description is sent to Google, never your name, weight or scans. On Google's free tier, people at Google may read what you send, so only send food. The key stays on this PC.</p></div>
 
   <div class="card"><div class="cardhead"><h2>Timetable</h2>
-      <div class="row" style="margin:0"><label class="btn ghost filebtn">Upload CSV<input type="file" id="csvFile" accept=".csv,text/csv" hidden></label>
+      <div class="row" style="margin:0"><label class="btn ghost filebtn">Upload CSV<input type="file" id="csvFile" accept=".csv,text/csv" class="vh"></label>
       <button class="btn ghost" data-csv-download>${blocks.length ? "Download as CSV" : "Download CSV template"}</button></div></div>
     <p class="chartnote" style="margin:-4px 0 12px">CSV columns: day, start, end, title, note, type. Day is Mon–Sun, times are 24h like 09:00, type is gym, class or other. Uploading replaces the whole timetable. Gym blocks set which routine is on which day.</p>
     <form class="row blockform" id="blockForm">
@@ -708,7 +711,7 @@ function viewSettings() {
       <select name="kind">${Object.entries(KIND_LABEL).map(([k, l]) => `<option value="${k}" ${eb && eb[5] === k ? "selected" : ""}>${l}</option>`).join("")}</select>
       <button class="btn">${eb ? "Save block" : "Add block"}</button>
       ${eb ? `<button type="button" class="btn ghost" data-tab="Settings">Cancel</button>` : ""}</form>
-    <div class="tscroll"><table style="margin-top:10px"><thead><tr><th>Day</th><th>Time</th><th>Title</th><th>Note</th><th>Type</th><th></th></tr></thead><tbody>
+    <div class="tscroll"><table class="ttable" style="margin-top:10px"><thead><tr><th>Day</th><th>Time</th><th>Title</th><th>Note</th><th>Type</th><th></th></tr></thead><tbody>
       ${blocks.map((b, i) => `<tr${i === editBlock ? ' class="editing"' : ""}><td>${DAYS[b[0]]}</td><td>${hm(b[1])}–${hm(b[2])}</td><td>${esc(b[3])}</td><td class="muted">${esc(b[4])}</td><td>${KIND_LABEL[b[5]]}</td>
         <td class="num"><button class="x" aria-label="Edit" data-editblock="${i}">✎</button><button class="x" aria-label="Delete" data-delblock="${i}">×</button></td></tr>`).join("")
         || `<tr><td class="muted" colspan="6">No blocks yet. Add one above or upload a CSV.</td></tr>`}</tbody></table></div></div>
@@ -832,6 +835,7 @@ async function finishLive() {
   const exercises = live.exercises.filter(e => e.title.trim())
     .map(e => ({title: e.title.trim(), sets: e.sets.filter(s => s.reps !== "").map(s => ({weight_kg: +s.kg || 0, reps: s.reps}))}))
     .filter(e => e.sets.length);
+  if (live.exercises.some(e => e.sets.some(s => s.reps !== "" && !Number.isInteger(+s.reps)))) return toast("Reps must be whole numbers");
   const skipped = live.exercises.flatMap(e => e.sets).filter(s => s.reps === "").length;
   if (skipped && !confirm(`${skipped} set${skipped > 1 ? "s have" : " has"} no reps and will be left out. Finish anyway?`)) return;
   try {
@@ -862,7 +866,7 @@ async function applySuggestions() {
 function foodPanel() {
   const ai = S.settings.gemini_ready;
   return `${ai ? `<div class="row" style="margin-top:0">
-      <label class="btn filebtn photo">Photo<input type="file" id="foodPhoto" accept="image/*" hidden></label>
+      <label class="btn filebtn photo">Photo<input type="file" id="foodPhoto" accept="image/*" class="vh"></label>
       <form class="row" id="foodAiForm" style="margin:0;flex:1 1 260px"><input name="text" placeholder="Or describe it, e.g. chicken rice and teh peng" style="flex:1 1 180px"><button class="btn ghost">Estimate</button></form></div>` : ""}
     ${foodBusy ? `<p class="muted" role="status">Reading your food…</p>` : ""}
     ${foodDraft ? draftTable() : ""}
@@ -892,6 +896,7 @@ async function photoToJpeg(file) {
   return c.toDataURL("image/jpeg", 0.8).split(",")[1];
 }
 async function askFood(payload) {
+  if (foodBusy) return;
   foodBusy = true; foodDraft = null; render();
   try {
     const {items} = await api("/api/food_ai", payload);
@@ -963,7 +968,9 @@ document.addEventListener("click", e => {
 });
 document.addEventListener("change", async e => {
   if (e.target.id === "foodPhoto" && e.target.files[0]) {
-    try { await askFood({image: await photoToJpeg(e.target.files[0])}); } catch (err) { toast("Error: " + err.message); }
+    const file = e.target.files[0];
+    e.target.value = "";   // so picking the same photo again still fires
+    try { await askFood({image: await photoToJpeg(file)}); } catch (err) { toast("Error: " + err.message); }
   }
   if (e.target.id === "csvFile" && e.target.files[0]) {
     try {

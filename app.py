@@ -236,6 +236,13 @@ def gemini_food(key, text, image_b64, meals):
     return items
 
 
+def whole_reps(v):
+    n = float(v)
+    if n < 0 or n != int(n):
+        raise ValueError(f"reps must be a whole number, got {v!r}")
+    return int(n)
+
+
 def check_block(b):
     day, start, end, title, note, kind = b
     if not (isinstance(day, int) and 0 <= day <= 6):
@@ -347,6 +354,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         url = urlparse(self.path)
+        if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
+            return self.send_json({"error": "requests must be JSON"}, 415)
         try:
             length = int(self.headers.get("Content-Length", 0))
             payload = json.loads(self.rfile.read(length) or b"{}")
@@ -366,8 +375,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"ok": True})
             if url.path == "/api/settings":
                 for key, value in payload.items():
-                    if key not in SETTING_TYPES or not isinstance(value, SETTING_TYPES[key]):
+                    if key not in SETTING_TYPES or isinstance(value, bool) or not isinstance(value, SETTING_TYPES[key]):
                         raise ValueError(f"bad setting {key}={value!r}")
+                    if not isinstance(value, str) and value <= 0:
+                        raise ValueError(f"{key} must be more than 0")
                 with connect() as conn:
                     for key, value in payload.items():
                         conn.execute("INSERT OR REPLACE INTO settings VALUES (?, ?)", (key, json.dumps(value)))
@@ -398,7 +409,7 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/api/workout":
                 w = payload["workout"]
                 day = date.fromisoformat(w["date"]).isoformat()
-                sets = [(ei, e["title"], si, float(s["weight_kg"]), int(s["reps"]))
+                sets = [(ei, e["title"], si, float(s["weight_kg"]), whole_reps(s["reps"]))
                         for ei, e in enumerate(w["exercises"]) for si, s in enumerate(e["sets"])
                         if s.get("reps") not in (None, "")]
                 if not w["title"].strip() or not sets:
