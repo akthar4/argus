@@ -1,6 +1,6 @@
 """Argus: local tracker for gym, nutrition and body scans.
 
-Run:  python app.py      then open http://localhost:8765
+Run:  python app.py      then open http://localhost:8766
 No packages needed (Python 3.9+ standard library only).
 
 Claude drops JSON files into inbox/: Hevy workouts and routines, plus food,
